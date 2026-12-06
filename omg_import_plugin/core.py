@@ -210,9 +210,11 @@ class OmgHarnessImportPlugin(AppMixin, UrlsMixin, SettingsMixin, UserInterfaceMi
     def validate_parameter(self, parameter, data):
         from .change_check import check_parameter
         from .gauge_autofill import validate_gauge_value
+        from .required_accessories import validate_required
         from .selection_lists import validate_list_items
         validate_gauge_value(self, parameter, data)
         result = validate_list_items(self, parameter, data)
+        validate_required(self, parameter, data)
         check_parameter(parameter, data)         # last: only a value that's otherwise fine is put to OMG
         return result
 

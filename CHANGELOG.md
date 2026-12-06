@@ -6,8 +6,9 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
-## 0.6.23 — 2026-12-06
+## 0.6.24 — 2026-12-06
 
+- **Required Accessories typed in InvenTree must name OMG's accessory types** (`required_accessories.py`, ValidationMixin): "Lok", "Grommet" or a type fitted only from the wiring diagram (Cap, Splice Plug, Resistor) is refused, listing the types; "Lock, Secondary Lock x2" and "none" are fine. A type not in the cached config is checked against a fresh read first. Needs OMG v146 (config `diagram_only_types`). Tests: `test_required_accessories.py` (3).
 - **OMG Setup on assemblies built in InvenTree** (a splice plug, a resistor plug, a cap kit): an assembly gets the OMG Setup panel too, and can be one of the accessory types or InvenTree Only (OMG's config `assembly_types`) - so a splice plug made in InvenTree is still a Splice Plug on harnesses. Not on an OMG harness (its marker) or a plug designed on OMG's Plug Designer (config `omg_assemblies` - set up from its design in OMG). An assembly with a Component Type no longer shows "Link to OMG" - it isn't a harness. Needs OMG v145. Panel change - build without `-SkipBuild`.
 - **Resistor** (OMG's new Component Type): Mouser and Auto-fill guess "resistor plug" / "terminating plug" (its Side its own, like a splice or diode plug) and a resistor on its own; a connector kit "with resistor" stays a Connector. Tests in `test_mouser_parameters.py`.
 - **A Part Type added or renamed in OMG goes straight into InvenTree's Component Type list**: the list guard read OMG's words from its 10-minute cache, so OMG's own Set up lists was refused a value OMG had just added. It now reads them afresh before refusing. Tests in `test_list_guard.py`.
