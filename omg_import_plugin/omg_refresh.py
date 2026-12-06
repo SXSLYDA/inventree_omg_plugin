@@ -78,7 +78,7 @@ def _picture(part):
 
 
 def part_payload(pks):
-    """[{pk, part: {name, IPN, description, active, image, thumbnail}, parameters: {template: value}, related: [pk],
+    """[{pk, part: {name, IPN, description, units, active, image, thumbnail}, parameters: {template: value}, related: [pk],
     mpns, skus}] - each part as OMG stores it (the shape of its nightly copy). Parts gone are left out."""
     from common.models import Parameter
     from company.models import ManufacturerPart, SupplierPart
@@ -114,7 +114,7 @@ def part_payload(pks):
         out.append({
             "pk": part.pk,
             "part": {"name": part.name, "IPN": part.IPN or "", "description": part.description or "",
-                     "active": bool(part.active), "image": image, "thumbnail": thumbnail},
+                     "units": part.units or "", "active": bool(part.active), "image": image, "thumbnail": thumbnail},
             "parameters": parameters[part.pk],
             "related": sorted(related[part.pk]),
             "mpns": sorted(mpns[part.pk]),

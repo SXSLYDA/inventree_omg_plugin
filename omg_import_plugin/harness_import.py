@@ -19,9 +19,12 @@ Design decisions worth knowing about before you wire this in:
    chooses contacts or blanks itself, and has no parameter-name settings:
    OMG sends its mapping in payload["parameter_names"].
 
-2b. Coverings (braid, sleeving, heatshrink, ties - payload["coverings"]) and the heatshrink over
-   heatshrunk flying leads (part_logic["lead_sleeves"]) are added in each InvenTree part's own Units:
-   metres / mm by length, kg / g by weight (braid yarn), else a count (_apply_materials).
+2b. Wires and multicore cables (by length), coverings (braid, sleeving, heatshrink, ties -
+   payload["coverings"]) and the heatshrink over heatshrunk flying leads (part_logic["lead_sleeves"])
+   go on the BOM in each InvenTree part's own Units (bom_units.py): by length (mm, m, ft...), by weight
+   (braid yarn: kg, g) or a count (pcs, or blank for ties). A part whose Units can't carry its line
+   (none set on a wire, kg on heatshrink, a unit OMG doesn't know) goes in the review list instead of
+   on the BOM with a wrong number (_measured).
 
 3. Re-running this on a harness that's already been imported will
    update quantities on existing BomItems (via update_or_create) but
@@ -87,6 +90,7 @@ from django.db.models import Q
 
 from part.models import Part
 
+from . import bom_units
 from . import inventree_native_lookup as native
 from .models import ImportBatch, UnresolvedImportItem
 from .resolver import _find_candidates
@@ -585,7 +589,7 @@ def import_or_update_harness_bom(harness_part_number, omg_bom_data, category_pk=
                            wire_no=agg["wire_no_by_id"].get(wid))
             continue
 
-        _add_bom_qty(bom_totals, part, agg["length_m"])
+        _measured(batch, bom_totals, part, "Wire", (bom_units.LENGTH,), metres=agg["length_m"])
 
     multicore_agg = defaultdict(lambda: {"length_m": 0.0, "multicore_ids": []})
     for m in omg_bom_data.get("multicores", []):
@@ -608,7 +612,7 @@ def import_or_update_harness_bom(harness_part_number, omg_bom_data, category_pk=
                 _flag_multicore(batch, mid, "", "OMG references this InvenTree pk but it no longer exists — was it deleted in InvenTree?")
             continue
 
-        _add_bom_qty(bom_totals, part, agg["length_m"])
+        _measured(batch, bom_totals, part, "Multicore cable", (bom_units.LENGTH,), metres=agg["length_m"])
 
     # --- Accessories: exact match only (no wiring/pin data involved at all) ---
     accessory_agg = defaultdict(lambda: {"quantity": 0, "accessory_ids": []})
@@ -841,23 +845,24 @@ def _connector_qty(c):
     return max(1, int(c.get("quantity") or 1))
 
 
-LENGTH_UNITS = {"m": 1.0, "metre": 1.0, "metres": 1.0, "meter": 1.0, "meters": 1.0, "mm": 1000.0, "cm": 100.0}
-WEIGHT_UNITS = {"kg": 1.0, "kilogram": 1.0, "kilograms": 1.0, "g": 1000.0, "gram": 1000.0, "grams": 1000.0}
-
-
-def _material_quantity(part, metres=None, kg=None, count=None):
+def _measured(batch, bom_totals, part, what, accepts, metres=None, kg=None, count=None):
     """
-    A covering's BOM quantity in the InvenTree part's own Units: by length (m / mm / cm), by weight (kg / g -
-    braid yarn with a Yarn Weight), else a count. OMG gives what it knows; the part's Units choose.
+    Add a line bought by length / weight / count (accepts: bom_units.LENGTH / WEIGHT / COUNT) in the part's own
+    Units. Units that can't carry it - none on a part bought by length, kg on heatshrink, a unit not known -
+    go in the review list instead: the BOM never gets a number in the wrong units.
     """
-    units = (part.units or "").strip().lower()
-    if units in WEIGHT_UNITS and kg is not None:
-        return round(kg * WEIGHT_UNITS[units], 4)
-    if units in LENGTH_UNITS and metres is not None:
-        return round(metres * LENGTH_UNITS[units], 4)
-    if count is not None:
-        return count
-    return metres if metres is not None else (kg or 0)
+    message = bom_units.problem(part.units, accepts, f"{what} part {part.name or part.IPN or part.pk}")
+    qty = None if message else bom_units.quantity(part.units, metres=metres, kg=kg, count=count)
+    if qty is None:
+        UnresolvedImportItem.objects.create(
+            batch=batch, part_number=part.name or part.IPN or str(part.pk), quantity=0,
+            reason=UnresolvedImportItem.Reason.NOT_FOUND,
+            notes=(message or f"{what} part {part.name or part.pk}: OMG didn't send its quantity in a measure its "
+                              f"Units ('{part.units}') take - sync again after updating OMG.")
+                  + " Not on the BOM - fix it, then sync again.",
+        )
+        return
+    _add_bom_qty(bom_totals, part, qty)
 
 
 def _material_part(batch, line, what):
@@ -881,28 +886,33 @@ def _material_part(batch, line, what):
     return None
 
 
+# What each covering kind can be bought in (anything else - sleeving, conduit, tape: by length)
+MATERIAL_MEASURES = {"ties": (bom_units.COUNT,), "heatshrink": (bom_units.LENGTH, bom_units.COUNT),
+                     "braided": (bom_units.LENGTH, bom_units.WEIGHT)}
+
+
 def _apply_materials(batch, coverings, lead_sleeves, bom_totals):
     """
-    OMG's covering lines (payload "coverings": braid / sleeving / heatshrink / ties with quantity + unit -
-    metres, pieces or metres of yarn with its kg) and the heatshrink over heatshrunk flying leads
-    (part_logic "lead_sleeves": leads, total length_mm) - each added in its InvenTree part's own Units.
+    OMG's covering lines (payload "coverings": braid / sleeving / heatshrink / ties with quantity + unit, and
+    "metres" - its length, heatshrink too - and "kg" for braid yarn) and the heatshrink over heatshrunk flying
+    leads (part_logic "lead_sleeves": leads, total length_mm) - each in its InvenTree part's own Units (_measured).
     """
     for line in coverings or []:
         part = _material_part(batch, line, f"{line.get('kind') or 'covering'} {line.get('label') or ''}".strip())
         if part is None:
             continue
-        unit = str(line.get("unit") or "").lower()
-        qty = line.get("quantity") or 0
-        metres = qty if unit.startswith("m") else None
-        _add_bom_qty(bom_totals, part, _material_quantity(part, metres=metres, kg=line.get("kg"),
-                                                          count=None if metres is not None else qty))
+        kind = line.get("kind")
+        accepts = MATERIAL_MEASURES.get(kind, (bom_units.LENGTH,))
+        count = line.get("quantity") if str(line.get("unit") or "").lower() == "pcs" else None
+        _measured(batch, bom_totals, part, line.get("label") or kind or "Covering", accepts,
+                  metres=line.get("metres"), kg=line.get("kg"), count=count)
     for line in lead_sleeves or []:
         part = _material_part(batch, line, "flying-lead heatshrink")
         if part is None:
             continue
         length = line.get("length_mm") or 0
-        _add_bom_qty(bom_totals, part, _material_quantity(part, metres=(length / 1000.0) if length else None,
-                                                          count=line.get("quantity") or 0))
+        _measured(batch, bom_totals, part, "Flying lead heatshrink", (bom_units.LENGTH, bom_units.COUNT),
+                  metres=(length / 1000.0) if length else None, count=line.get("quantity") or 0)
 
 
 def _add_bom_qty(bom_totals, part, quantity):

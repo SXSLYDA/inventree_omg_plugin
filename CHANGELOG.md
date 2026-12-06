@@ -6,6 +6,13 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
+## 0.6.20 — 2026-12-06
+
+- **BOM quantities always in the part's own Units.** Wires, multicore cables, coverings and flying-lead heatshrink now all go through one conversion (`bom_units.py`): by length (mm, m, cm, ft, in, yd...), by weight for braid yarn (kg, g, lb) or a count (pcs, each). Fixes heatshrink: OMG counted it in pieces, so a heatshrink part in mm got the piece count as millimetres (3 instead of 126). OMG now sends each heatshrink line's length too (waste included) and the part's Units choose. Wires and cables were always written in metres whatever the part's Units - a wire part in mm now gets mm.
+- **A part whose Units can't carry its line goes in the review list, not on the BOM** - no Units on a wire, sleeve or heatshrink part (blank is still fine for cable ties), weight Units on heatshrink, or a unit OMG doesn't know. Set the part's Units and sync again. OMG's Sync Check shows the same parts before you sync.
+- **The push to OMG carries the part's Units** (OMG keeps them for Sync Check).
+- Needs OMG with the 6 Dec (part Units) update - without it heatshrink lines have no length, so heatshrink parts in mm / m go in the review list. Tests: `omg_import_plugin/test_bom_units.py` (3). No migration.
+
 ## 0.6.19 — 2026-11-26
 
 - **OMG build check (new setting `OMG_BUILD_CHECK`, default Refuse)** - a new build order of an OMG harness (made by hand, or by another plugin such as inventree-sales-order-builds) is checked against the last OMG sync: (1) the BOM hasn't been changed in InvenTree since (a line added, removed or a quantity changed - lines for the same part added together), (2) the sync's review items are all resolved, (3) the harness hasn't changed in OMG since (OMG's design fingerprint, one 5 s call to `/api/harness/<pn>/design-fingerprint/`). Refuse: the build isn't made - the reason starts "OMG: ..." (Sales Order Builds skips the line and tells the order's owner). Warn: it's made, with the problems in its metadata `omg_build_check`. Off. If OMG can't be reached, (1) and (2) still apply and (3) is noted on the build as a warning. Existing builds and parts that aren't OMG harnesses are never checked. Needs OMG with the 25 Nov (design fingerprint) update for (3) - without it a sync has no fingerprint and (3) is skipped.
