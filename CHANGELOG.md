@@ -6,6 +6,11 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
+## 0.6.22 — 2026-12-06
+
+- **The panel's reload button checks the part again** (OMG Setup): the ⟳ next to the data check badge only re-read the part, so the badge kept the old result until "Check again" in its popover was pressed. Now it runs OMG's data check too, and so does every save (Details, Cavities, Accessories) - the badge follows what's on screen. A check that failed says so in the popover instead of quietly showing the one before. Panel change - build without `-SkipBuild`.
+- **Exit Direction "Up, Down" saves even before OMG's Set up lists has run** (OMG Setup panel): saving a several-value parameter takes its template off any one-value selection list and clears its own Choices first - InvenTree checks a value against those whole, so "Up, Down" was "Invalid choice for parameter value". The plugin still checks each value against OMG's list.
+
 ## 0.6.21 — 2026-12-06
 
 - **OMG's selection lists are guarded in InvenTree** (`list_guard.py`, Django signals on SelectionList / SelectionListEntry). OMG's own lists (Component Type, Side, Exit Angle, Exit Direction, Wire Colour ...) refuse a value that isn't OMG's, and renaming, switching off or deleting one OMG uses. Your lists (Connector Series, Contact Series, Insulation ...): renaming a value carries it to every part that has it (a several-value parameter: just that item) and tells OMG; switching off or deleting a value parts still use is refused, saying how many. A list OMG uses can't be renamed, switched off or deleted. Never blocks anything when OMG can't be read. Needs OMG with the 6 Dec list update (`list_owners` in its part config). Tests: `test_list_guard.py` (3).

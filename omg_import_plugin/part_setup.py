@@ -112,6 +112,17 @@ def _template(name):
     return parameter_template(name)
 
 
+def free_template(template):
+    """A several-value parameter's template (Exit Direction, Connector Series) taken off any selection list and its
+    own choices - InvenTree checks a value against those whole, so "Up, Down" would be "Invalid choice". The plugin
+    checks each item against OMG's list instead (selection_lists.validate_list_items). OMG's Set up lists does the
+    same; this catches a template set up before Exit Direction took several values."""
+    if template.selectionlist_id or (template.choices or "").strip():
+        template.selectionlist = None
+        template.choices = ""
+        template.save()
+
+
 def _set_parameter(part, template, value):
     """Set (or clear, if value is blank) one parameter on a part."""
     from common.models import Parameter
@@ -262,6 +273,8 @@ def save_part_setup(part, config, component_type, values):
     try:
         with transaction.atomic():
             for role, template in templates.items():
+                if (role_list(config, role) or {}).get("per_item"):
+                    free_template(template)      # "Up, Down": a template still on a one-value list would refuse it
                 try:
                     _set_parameter(part, template, cleaned[role])
                 except ValidationError as exc:

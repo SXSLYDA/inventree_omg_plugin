@@ -188,7 +188,8 @@ interface PartCheckState {
 }
 
 // OMG's Part Data Check for this part - a badge, its problems in a popover
-function DataCheckBadge({ context, partId }: { context: InvenTreePluginContext; partId: number }) {
+// recheck: bumped by the panel (its reload button, a save) - the part is checked again
+function DataCheckBadge({ context, partId, recheck }: { context: InvenTreePluginContext; partId: number; recheck: number }) {
     const [stored, setStored] = useState<PartCheckState | null>(null);
     const load = useCallback(async (refresh = false) => {
         try {
@@ -200,6 +201,7 @@ function DataCheckBadge({ context, partId }: { context: InvenTreePluginContext; 
         }
     }, [context.api, partId]);
     useEffect(() => { load(); }, [load]);
+    useEffect(() => { if (recheck) load(true); }, [recheck, load]);
     useEffect(() => {
         if (!stored?.running) return;
         const timer = setTimeout(() => load(), 3000);
@@ -220,6 +222,7 @@ function DataCheckBadge({ context, partId }: { context: InvenTreePluginContext; 
                 <Stack gap={6}>
                     <Text size="sm" fw={600}>OMG data check</Text>
                     {issues.map((i) => <Text key={`${i.title}-${i.message}`} size="xs"><b>{i.title}:</b> {i.message}</Text>)}
+                    {stored.report && stored.error && <Text size="xs" c="red">The last check failed: {stored.error} - this is the one before it.</Text>}
                     {!issues.length && <Text size="xs" c="dimmed">{stored.report ? 'Nothing wrong with this part.' : stored.error || "OMG hasn't checked parts yet."}</Text>}
                     {used && <Text size="xs" c="dimmed">Used on {used.used_by.slice(0, 3).map((u) => `${u.harness} (${u.what})`).join(', ')}
                         {used.used_count > 3 ? ` and ${used.used_count - 3} more` : ''}.</Text>}
@@ -958,6 +961,7 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
     const [values, setValues] = useState<Record<string, string>>({});
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [saving, setSaving] = useState(false);
+    const [recheck, setRecheck] = useState(0);         // bumped to check the part again (DataCheckBadge)
     // "Wires go straight onto its own pins" (solder cups / captive contacts) - null: from the part's values
     const [ownPins, setOwnPins] = useState<boolean | null>(null);
     const [tab, setTab] = useState<string>(() => new URLSearchParams(window.location.search).get('tab') || 'details');
@@ -1014,6 +1018,7 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
         try {
             apply((await context.api.post(`${PLUGIN}/part-setup/${partId}/`, { component_type: componentType, values: payload }, LONG)).data);
             notifications.show({ color: 'green', title: TITLE, message: 'Saved.' });
+            setRecheck((n) => n + 1);                  // the data check badge follows what was just saved
         } catch (error: any) {
             setErrors(error?.response?.data?.errors || {});
             notifications.show({ color: 'red', title: TITLE, message: apiError(error, 'Save failed.') });
@@ -1023,7 +1028,7 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
     }, [state, profile, values, componentType, context.api, partId, apply, ownOn]);
 
     const goTab = useCallback((next: string) => setTab(next), []);
-    const reloadQuiet = useCallback(() => { load(); }, [load]);
+    const reloadQuiet = useCallback(() => { load(); setRecheck((n) => n + 1); }, [load]);   // after a Cavities / Accessories save
 
     if (loading) return <Loader size="sm" />;
     if (!state) return <Alert color="red">Couldn't load the OMG setup.</Alert>;
@@ -1072,9 +1077,10 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
                     </Stack>
                 </Group>
                 <Group gap="xs" wrap="nowrap">
-                    <DataCheckBadge context={context} partId={partId} />
-                    <Tooltip label="Read the part and OMG's rules again">
-                        <ActionIcon variant="subtle" color="gray" onClick={() => load(true)} aria-label="Reload from OMG"><IconRefresh size={18} /></ActionIcon>
+                    <DataCheckBadge context={context} partId={partId} recheck={recheck} />
+                    <Tooltip label="Read the part and OMG's rules again, and check it again">
+                        <ActionIcon variant="subtle" color="gray" onClick={() => { load(true); setRecheck((n) => n + 1); }}
+                            aria-label="Reload from OMG"><IconRefresh size={18} /></ActionIcon>
                     </Tooltip>
                 </Group>
             </Group>
