@@ -19,6 +19,13 @@ import { checkPluginVersion, type InvenTreePluginContext } from '@inventreedb/ui
 // What each type needs, template names, AWG sizes and colours come from OMG. A link can open a tab:
 // /part/<pk>/omg-part-setup?tab=cavities (or accessories).
 
+// the option on a set field's list that clears it (saving then removes the parameter from the part)
+const NONE = '__none__';
+const NONE_LABEL = 'None - remove it';
+// a connector with its own backshell (MS style): ticked, its exit angle and the ways it can exit - its own card
+const BACKSHELL = 'connector.backshell_included';
+const BACKSHELL_EXITS: Record<string, string> = { 'accessory.exit_angle': 'Backshell exit angle',
+    'accessory.exit_direction': 'Ways the backshell can exit' };
 const PLUGIN = '/plugin/omg-harness-import';
 // Every call reaches OMG (part profiles, rules) - often longer than the 5s default of InvenTree's API client.
 const LONG = { timeout: 60000 };
@@ -319,16 +326,19 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
     const own = profile.own_pins ?? [];
     const cavityMap = values['connector.cavity_map'] || '';
 
-    const fieldInput = (role: string) => {
+    const fieldInput = (role: string, title?: string) => {
         const field = state.fields[role];
         if (!field) return null;
         const value = values[role] ?? '';
         const required = profile.required.includes(role);
-        const set = (v: string | null) => setValues((old) => ({ ...old, [role]: v ?? '' }));
+        const set = (v: string | null) => setValues((old) => ({ ...old, [role]: v === NONE ? '' : v ?? '' }));
+        // a set field's list starts with "None - remove it": picking it clears the field, and saving removes the parameter
+        const withNone = (data: string[]) => [...(value ? [{ value: NONE, label: NONE_LABEL }] : []),
+            ...[...new Set(data)].map((v) => ({ value: v, label: v }))];
         const isRange = GAUGE_RANGE_ROLES.includes(role);
         const shown = isRange && value.trim() ? gaugeBoth(value, state.awg_to_mm2 || {}) || 'not a size OMG can read' : '';
         const common = {
-            label: <>{field.template}{field.units ? ` (${field.units})` : ''}<Help text={isRange
+            label: <>{title || field.template}{field.units ? ` (${field.units})` : ''}<Help text={isRange
                 ? `${field.label} - mm² (0.5) or AWG (20 AWG); a plain number is mm²` : field.label} /></>,
             withAsterisk: required,
             description: shown || undefined,
@@ -337,21 +347,24 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
         };
         if (state.colour_roles.includes(role)) {
             const data = value && !state.colours.includes(value) ? [value, ...state.colours] : state.colours;
-            return <Select key={role} {...common} data={data} value={value || null} onChange={set} searchable clearable />;
+            return <Select key={role} {...common} data={withNone(data)} value={value || null} onChange={set} searchable clearable />;
         }
         if (state.awg_roles.includes(role)) {
-            return <Select key={role} {...common} data={state.standard_awg} value={value || null} onChange={set} searchable clearable />;
+            return <Select key={role} {...common} data={withNone(state.standard_awg)} value={value || null} onChange={set} searchable clearable />;
         }
-        // Several values (an accessory's Connector Series, "DT, DTM") - as many as fit from OMG's list
+        // Several values from OMG's list, as many as fit: Exit Direction ("Up, Down") on any part - a boot, a
+        // backshell or a connector with its own; Connector Series on an accessory ("DT, DTM" - a connector has one)
         const listValues = field.choices.length ? field.choices : (field.suggestions || []);
-        if (field.per_item && listValues.length && (state.accessory_types || []).includes(componentType)) {
+        const several = field.per_item && (role !== 'connector.series' || (state.accessory_types || []).includes(componentType));
+        if (several && listValues.length) {
             const picked = value.split(/[,;]/).map((v) => v.trim()).filter(Boolean);
             const data = [...new Set([...picked.filter((v) => !listValues.includes(v)), ...listValues])];
-            return <MultiSelect key={role} {...common} data={data} value={picked} searchable clearable onChange={(v) => set(v.join(', '))} />;
+            return <MultiSelect key={role} {...common} data={withNone(data)} value={picked} searchable clearable
+                onChange={(v) => set(v.includes(NONE) ? '' : v.join(', '))} />;
         }
         if (field.choices.length) {
             const data = value && !field.choices.includes(value) ? [value, ...field.choices] : field.choices;
-            return <Select key={role} {...common} data={[...new Set(data)]} value={value || null} onChange={set} searchable clearable />;
+            return <Select key={role} {...common} data={withNone(data)} value={value || null} onChange={set} searchable clearable />;
         }
         if (field.suggestions?.length) {
             return <Autocomplete key={role} {...common} data={[...new Set(field.suggestions)]} value={value} onChange={set}
@@ -361,14 +374,19 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
     };
 
     const required = profile.required.filter((r) => !(connector && ON_TABS.includes(r)));
-    const optional = profile.optional.filter((r) => !(connector && ON_TABS.includes(r)));
+    const optional = profile.optional.filter((r) => !(connector && (ON_TABS.includes(r) || r === BACKSHELL || r in BACKSHELL_EXITS)));
+    const backshell = connector && profile.optional.includes(BACKSHELL);
+    const backshellOn = /^y/i.test(values[BACKSHELL] || '') || Object.keys(BACKSHELL_EXITS).some((r) => !!values[r]);
+    // ticked: Backshell Included = Yes; off: it and the exits taken off (removed when saved)
+    const setBackshell = (on: boolean) => setValues((old) => ({ ...old, [BACKSHELL]: on ? 'Yes' : '',
+        ...(on ? {} : Object.fromEntries(Object.keys(BACKSHELL_EXITS).map((r) => [r, '']))) }));
     const accessories = [values['connector.required_accessories'], values['connector.preferred_accessories']].filter(Boolean);
     return (
         <Stack gap="lg">
             {required.length > 0 && (
                 <Stack gap="xs">
                     <SectionTitle>What OMG needs</SectionTitle>
-                    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md" verticalSpacing="sm">{required.map(fieldInput)}</SimpleGrid>
+                    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md" verticalSpacing="sm">{required.map((r) => fieldInput(r))}</SimpleGrid>
                 </Stack>
             )}
             {connector && (
@@ -392,8 +410,22 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
             {optional.length > 0 && (
                 <Stack gap="xs">
                     <SectionTitle>Optional</SectionTitle>
-                    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md" verticalSpacing="sm">{optional.map(fieldInput)}</SimpleGrid>
+                    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md" verticalSpacing="sm">{optional.map((r) => fieldInput(r))}</SimpleGrid>
                 </Stack>
+            )}
+            {backshell && (
+                <Card withBorder radius="md" padding="sm" bg={backshellOn ? 'var(--mantine-color-gray-0)' : undefined}>
+                    <Checkbox checked={backshellOn} disabled={!state.can_edit || !state.fields[BACKSHELL]?.exists}
+                        onChange={(e) => setBackshell(e.currentTarget.checked)}
+                        label="It has its own backshell (MS style)"
+                        description={backshellOn ? "No boot or backshell is fitted to it - its own exit is the connector end. Untick to take these off when saved."
+                            : "A connector with its own backshell (MS style) - tick, then set its exit angle and the ways it can exit."} />
+                    <Collapse expanded={backshellOn}>
+                        <SimpleGrid cols={{ base: 1, sm: 2 }} mt="sm">
+                            {Object.entries(BACKSHELL_EXITS).filter(([r]) => profile.optional.includes(r)).map(([r, t]) => fieldInput(r, t))}
+                        </SimpleGrid>
+                    </Collapse>
+                </Card>
             )}
             {own.length > 0 && (
                 <Card withBorder radius="md" padding="sm" bg={ownOn ? 'var(--mantine-color-gray-0)' : undefined}>
@@ -401,7 +433,7 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
                         label="Wires go straight onto its own pins"
                         description="Solder cups or captive contacts - no separate contacts. Turning it off clears these when saved." />
                     <Collapse expanded={ownOn}>
-                        <SimpleGrid cols={{ base: 1, sm: 3 }} mt="sm">{own.map(fieldInput)}</SimpleGrid>
+                        <SimpleGrid cols={{ base: 1, sm: 3 }} mt="sm">{own.map((r) => fieldInput(r))}</SimpleGrid>
                         {!/solder/i.test(cavityMap) && (
                             <Text size="xs" c="dimmed" mt="xs">Mark those cavities <b>Solder</b> on the Cavities tab so no
                                 separate contacts are picked for them.</Text>

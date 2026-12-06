@@ -6,7 +6,13 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
-## 0.6.20 — 2026-12-06
+## 0.6.21 — 2026-12-06
+
+- **OMG's selection lists are guarded in InvenTree** (`list_guard.py`, Django signals on SelectionList / SelectionListEntry). OMG's own lists (Component Type, Side, Exit Angle, Exit Direction, Wire Colour ...) refuse a value that isn't OMG's, and renaming, switching off or deleting one OMG uses. Your lists (Connector Series, Contact Series, Insulation ...): renaming a value carries it to every part that has it (a several-value parameter: just that item) and tells OMG; switching off or deleting a value parts still use is refused, saying how many. A list OMG uses can't be renamed, switched off or deleted. Never blocks anything when OMG can't be read. Needs OMG with the 6 Dec list update (`list_owners` in its part config). Tests: `test_list_guard.py` (3).
+
+- **Exit Direction takes several values on every part** (OMG Setup panel): a connector with its own backshell got a single-choice box - the several-value picker was only offered on accessories (meant for Connector Series, which a connector has one of). Now Exit Direction is a multi-select on any part; Connector Series stays single on a connector, several on an accessory. Panel change - build without `-SkipBuild`.
+- **A connector's own backshell has its own box** (OMG Setup > Details): tick "It has its own backshell (MS style)" (Backshell Included) to show "Backshell exit angle" and "Ways the backshell can exit"; untick to take all three off the part. On boots and backshells the fields are as before.
+- **"None - remove it" on every list field that has a value** (OMG Setup panel): pick it and Save to take the parameter off the part (clearing a field always did, but it wasn't obvious).
 
 - **BOM quantities always in the part's own Units.** Wires, multicore cables, coverings and flying-lead heatshrink now all go through one conversion (`bom_units.py`): by length (mm, m, cm, ft, in, yd...), by weight for braid yarn (kg, g, lb) or a count (pcs, each). Fixes heatshrink: OMG counted it in pieces, so a heatshrink part in mm got the piece count as millimetres (3 instead of 126). OMG now sends each heatshrink line's length too (waste included) and the part's Units choose. Wires and cables were always written in metres whatever the part's Units - a wire part in mm now gets mm.
 - **A part whose Units can't carry its line goes in the review list, not on the BOM** - no Units on a wire, sleeve or heatshrink part (blank is still fine for cable ties), weight Units on heatshrink, or a unit OMG doesn't know. Set the part's Units and sync again. OMG's Sync Check shows the same parts before you sync.

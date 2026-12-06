@@ -30,6 +30,9 @@ Mixins used:
                         table (gauge_autofill.py).
 - ValidationMixin:      refuses a Gauge AWG that isn't a standard size, or a
                         Gauge mm2 that isn't a number (gauge_autofill.py).
+- Selection lists:      edits to OMG's lists in InvenTree guarded (list_guard.py - Django signals):
+                        OMG's own words can't be changed, a value in use can't be switched off or
+                        deleted, a renamed value is carried to every part.
 - UserInterfaceMixin:   "Sync with OMG" on a
                         harness's own part detail page. There's no
                         native InvenTree mechanism for "trigger a custom
@@ -57,6 +60,12 @@ from plugin.mixins import (AppMixin, EventMixin, ScheduleMixin, SettingsMixin, U
                            ValidationMixin)
 
 from .version import OMG_IMPORT_PLUGIN_VERSION
+
+
+# OMG's selection lists guarded when edited in InvenTree (list_guard.py) - Django signals, hooked once at load
+from .list_guard import connect as _connect_list_guard  # noqa: E402
+
+_connect_list_guard()
 
 
 class OmgHarnessImportPlugin(AppMixin, UrlsMixin, SettingsMixin, UserInterfaceMixin, EventMixin,
