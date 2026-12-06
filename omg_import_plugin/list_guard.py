@@ -23,15 +23,16 @@ SLUG = "omg-harness-import"
 ENTRY, LIST = "common.SelectionListEntry", "common.SelectionList"
 
 
-def _config():
-    """OMG's part config (cached by part_setup) - None when the plugin is off or OMG can't be read."""
+def _config(force=False):
+    """OMG's part config (cached by part_setup; force: read afresh) - None when the plugin is off or OMG can't be
+    read."""
     from plugin.registry import registry
 
     from .part_setup import omg_part_config
     plugin = registry.get_plugin(SLUG, active=True)
     if plugin is None:
         return None
-    config, _error = omg_part_config(plugin)
+    config, _error = omg_part_config(plugin, force=force)
     return config
 
 
@@ -75,7 +76,7 @@ def _refuse(text):
 
 def _where(meta):
     return ("OMG > Component Settings > Data quality" if meta.get("owner") != "omg"
-            else "OMG (Part Types admin / Options > Colours) - its Set up lists puts them here")
+            else "OMG (Component Settings > Part types / Options > Colours) - its Set up lists puts them here")
 
 
 def entry_saving(instance):
@@ -91,6 +92,11 @@ def entry_saving(instance):
     name = instance.list.name
     if meta.get("owner") == "omg":
         words = meta.get("values") or []
+        stale = (instance.active and instance.value not in words) or (
+            old is not None and (renamed or off) and old.value in words)
+        if stale:       # OMG may have just changed its words (a Part Type added or renamed in OMG) - read them afresh
+            fresh = _meta(_config(force=True), name)
+            words = (fresh or meta).get("values") or []
         if instance.active and instance.value not in words:
             _refuse(f"{name} is OMG's list - '{instance.value}' isn't one of OMG's values ({', '.join(words)}). "
                     f"Its values are changed in {_where(meta)}.")
@@ -134,6 +140,8 @@ def entry_deleting(instance):
     if meta is None:
         return
     if meta.get("owner") == "omg":
+        if instance.value in (meta.get("values") or []):
+            meta = _meta(_config(force=True), instance.list.name) or meta      # its words afresh (a type deleted)
         if instance.value in (meta.get("values") or []):
             _refuse(f"{instance.list.name} is OMG's list and OMG uses '{instance.value}' - it can't be deleted.")
         return

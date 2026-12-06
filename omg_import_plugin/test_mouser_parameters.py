@@ -122,6 +122,15 @@ class HarnessListingTests(unittest.TestCase):
 
 
 class DiodeTests(unittest.TestCase):
+    def test_resistor_plug_and_resistor(self):
+        plug = {'description': 'Terminating resistor plug, DT, 3 way, plug, 120 ohm', 'attributes': {'Series': 'DT'}}
+        self.assertEqual(guess_component_type(plug), 'Resistor')
+        self.assertEqual(omg_values(plug, 'Resistor').get('connector.side'), 'Plug')
+        self.assertEqual(guess_component_type({'description': 'Resistor, 120 ohm, 0.5 W'}), 'Resistor')
+        # a connector kit with its resistor is still the connector
+        self.assertEqual(guess_component_type({'description': 'Connector kit, DT 3 way plug, J1939 with resistor'}),
+                         'Connector')
+
     def test_diode_plug_and_inline_diode(self):
         plug = {'description': 'Diode plug, DT, 2 way, plug', 'attributes': {'Series': 'DT'}}
         self.assertEqual(guess_component_type(plug), 'Diode')

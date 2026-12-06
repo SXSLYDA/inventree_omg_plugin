@@ -6,8 +6,11 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
-## 0.6.22 — 2026-12-06
+## 0.6.23 — 2026-12-06
 
+- **OMG Setup on assemblies built in InvenTree** (a splice plug, a resistor plug, a cap kit): an assembly gets the OMG Setup panel too, and can be one of the accessory types or InvenTree Only (OMG's config `assembly_types`) - so a splice plug made in InvenTree is still a Splice Plug on harnesses. Not on an OMG harness (its marker) or a plug designed on OMG's Plug Designer (config `omg_assemblies` - set up from its design in OMG). An assembly with a Component Type no longer shows "Link to OMG" - it isn't a harness. Needs OMG v145. Panel change - build without `-SkipBuild`.
+- **Resistor** (OMG's new Component Type): Mouser and Auto-fill guess "resistor plug" / "terminating plug" (its Side its own, like a splice or diode plug) and a resistor on its own; a connector kit "with resistor" stays a Connector. Tests in `test_mouser_parameters.py`.
+- **A Part Type added or renamed in OMG goes straight into InvenTree's Component Type list**: the list guard read OMG's words from its 10-minute cache, so OMG's own Set up lists was refused a value OMG had just added. It now reads them afresh before refusing. Tests in `test_list_guard.py`.
 - **The panel's reload button checks the part again** (OMG Setup): the ⟳ next to the data check badge only re-read the part, so the badge kept the old result until "Check again" in its popover was pressed. Now it runs OMG's data check too, and so does every save (Details, Cavities, Accessories) - the badge follows what's on screen. A check that failed says so in the popover instead of quietly showing the one before. Panel change - build without `-SkipBuild`.
 - **Exit Direction "Up, Down" saves even before OMG's Set up lists has run** (OMG Setup panel): saving a several-value parameter takes its template off any one-value selection list and clears its own Choices first - InvenTree checks a value against those whole, so "Up, Down" was "Invalid choice for parameter value". The plugin still checks each value against OMG's list.
 

@@ -49,6 +49,8 @@ TYPE_RULES = (
     ('Loop Plug', (r'\bloop ?(?:back )?plug', r'\bshorting plug')),
     # a diode plug (moulded, plugs into a connector) or an inline diode - not a connector
     ('Diode', (r'\bdiodes?\b',)),
+    # a terminating resistor plug, or a resistor on its own - a connector kit "with resistor" stays a connector
+    ('Resistor', (r'\bresistor plug', r'\bterminat(?:ing|or) plug', r'^resistor\b')),
     ('', (r'connector seal,', r'^seal, front', r'panel nut', r'lockwasher', r'jam nut')),
     ('Secondary Lock', (r'secondary lock', r'\btpa\b')),
     ('Lock', (r'wedge ?lock', r'^lock\b', r'\block,')),

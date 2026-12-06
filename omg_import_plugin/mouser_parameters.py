@@ -31,6 +31,8 @@ from .selection_match import join_items, split_items, suggest
 TYPE_WORDS = (
     # a diode plug (moulded, plugs into a connector) or an inline diode - first: "diode plug" is no Connector
     ('Diode', (r'\bdiodes?\b',)),
+    # a terminating resistor plug - before Connector ("plug"); a connector kit "with resistor" stays a Connector
+    ('Resistor', (r'\bresistor plug', r'\bterminating plug', r'\bterminator plug')),
     # plugs whose pins are joined - before Connector ("plug")
     ('Loop Plug', (r'\bloop ?(?:back )?plug', r'\bshorting plug')),
     ('Splice Plug', (r'splice plug', r'jumper plug', r'\bbuss(?:ed)?\b(?! ?bar)')),
@@ -50,6 +52,7 @@ TYPE_WORDS = (
     ('Multicore', (r'multi.?conductor', r'multicore', r'\bcable\b')),
     ('Wire', (r'\bwire\b', r'hook.?up', r'\btxl\b', r'\bgxl\b', r'\bsxl\b')),
     ('Connector', (r'connector', r'housing', r'receptacle', r'\bplug\b')),
+    ('Resistor', (r'\bresistors?\b',)),       # a resistor on its own (in a junction / splice)
 )
 
 # OMG's kind for a pending part -> Component Type.
@@ -160,7 +163,8 @@ def _mating_side(data):
     fits a receptacle splice plug to a plug connector). "Splice plug" / "loop plug" in the name doesn't count
     as saying it's a plug.
     """
-    text = re.sub(r'\b(?:splice|jumper|buss(?:ed)?|diode|loop(?: ?back)?|shorting)\s+plugs?\b', '', _text(data))
+    text = re.sub(r'\b(?:splice|jumper|buss(?:ed)?|diode|resistor|terminat(?:ing|or)|loop(?: ?back)?|shorting)\s+plugs?\b', '',
+                  _text(data))
     if re.search(r'receptacle|\brcpt\b|\brecp\b', text):
         return 'Receptacle'
     if re.search(r'\bplug\b', text):
@@ -215,7 +219,7 @@ def omg_values(data, component_type):
             values['connector.contact_count'] = str(data['contact_count'])
         values['connector.series'] = _series(data)
         values['connector.side'] = _side(data)
-    elif component_type in ('Splice Plug', 'Loop Plug', 'Diode'):     # loop / diode plugs fit like a splice plug
+    elif component_type in ('Splice Plug', 'Loop Plug', 'Diode', 'Resistor'):   # loop / diode / resistor plugs fit like a splice plug
         values['connector.series'] = _series(data)
         values['connector.side'] = _mating_side(data)
     elif component_type:      # an accessory kind (Lock, Boot, Cap...)

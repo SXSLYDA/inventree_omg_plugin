@@ -55,6 +55,16 @@ class GuardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "can't be deleted"):
             guard.entry_deleting(entry("Side", "Receptacle"))
 
+    def test_omgs_words_read_afresh(self):
+        """A value OMG has just added (a Part Type added in OMG) isn't refused over a stale cached config."""
+        fresh = {"list_owners": {**CONFIG["list_owners"], "Side": {**CONFIG["list_owners"]["Side"],
+                                                                   "values": ["Plug", "Receptacle", "Female"]}}}
+        with mock.patch.object(guard, "_config", side_effect=lambda force=False: fresh if force else CONFIG):
+            guard.entry_saving(entry("Side", "Female"))
+            self.saved[3] = entry("Side", "Plug", pk=3)
+            fresh["list_owners"]["Side"]["values"] = ["Receptacle", "Female"]          # Plug renamed in OMG
+            guard.entry_saving(entry("Side", "Female", pk=3))                        # Plug -> Female, as OMG now says
+
     def test_your_list(self):
         self.saved[5] = entry("Connector Series", "DT", pk=5)
         with self.assertRaisesRegex(ValidationError, "3 parts use 'DT'"):

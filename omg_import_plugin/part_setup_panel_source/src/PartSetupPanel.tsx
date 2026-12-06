@@ -309,6 +309,7 @@ interface SetupState {
     colour_roles: string[];
     awg_roles: string[];
     accessory_types: string[];
+    assembly?: boolean;          // built in InvenTree (a splice / resistor plug): an accessory type or InvenTree Only
 }
 
 // Set on the Cavities / Accessories tabs - shown on Details as summary cards, not fields
@@ -1074,6 +1075,8 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
                                 : <Group gap={6}><IconCheck size={15} color="var(--mantine-color-green-6)" />
                                     <Text size="sm" c="green.8">Everything OMG needs is set</Text></Group>}
                         {typeChanged && savedType && <Text size="xs" c="orange.8">Saving changes it from {savedType} to {componentType}.</Text>}
+                        {state.assembly && <Text size="xs" c="dimmed">An assembly built in InvenTree - it can be one of the accessory
+                            types (a splice plug, a resistor plug...) or InvenTree Only.</Text>}
                     </Stack>
                 </Group>
                 <Group gap="xs" wrap="nowrap">

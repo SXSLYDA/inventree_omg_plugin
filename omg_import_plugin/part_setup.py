@@ -181,6 +181,8 @@ def part_setup_state(part, config):
     type_name = _role_template(config, "part.component_type")
     component_type = get_part_parameter_str(part, type_name) if type_name else None
     profiles = config.get("profiles", {})
+    if part.assembly:       # built in InvenTree (a splice plug, a resistor plug...): an accessory type or InvenTree Only
+        profiles = assembly_profiles(config)
     profile_key = next((k for k in profiles if k.lower() == (component_type or "").strip().lower()), None)
 
     wanted = {"part.component_type"}
@@ -224,7 +226,19 @@ def part_setup_state(part, config):
         "colour_roles": config.get("colour_roles", []),
         "awg_roles": config.get("awg_roles", []),
         "accessory_types": config.get("accessory_types", []),
+        "assembly": bool(part.assembly),
     }
+
+
+def assembly_profiles(config):
+    """The Component Types an InvenTree assembly can be (OMG's config assembly_types) - {type: profile}."""
+    allowed = {t.lower() for t in config.get("assembly_types") or []}
+    return {k: v for k, v in (config.get("profiles") or {}).items() if k.lower() in allowed}
+
+
+def is_omg_assembly(part, config):
+    """An assembly OMG makes itself (a plug designed on OMG's Plug Designer) - set up from its design in OMG."""
+    return part.pk in set(config.get("omg_assemblies") or [])
 
 
 def save_part_setup(part, config, component_type, values):
@@ -234,6 +248,10 @@ def save_part_setup(part, config, component_type, values):
     (errors {role: message}, saved [roles]). All or nothing.
     """
     errors, cleaned = {}, {}
+    if component_type and part.assembly:
+        allowed = list(assembly_profiles(config))
+        if component_type.strip().lower() not in {t.lower() for t in allowed}:
+            return {"part.component_type": f"An assembly can be one of: {', '.join(allowed)}."}, []
     if component_type is not None:
         values = {**values, "part.component_type": component_type}
     for role, raw in values.items():
