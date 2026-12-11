@@ -310,16 +310,149 @@ interface SetupState {
     awg_roles: string[];
     accessory_types: string[];
     assembly?: boolean;          // built in InvenTree (a splice / resistor plug): an accessory type or InvenTree Only
+    design?: { page: string; roles: string[] } | null;   // a plug designed in OMG: these fields come from its design
+}
+
+// ==================== Resistors ====================
+// A resistor plug: one row per resistor - the two pins it's across and its resistance. Resistors may share a pin
+// ((1, 2) 120 Ω (2, 3) 280 Ω). Saved as OMG reads it (backend resistors.py): one resistor - Resistor Pins "(1, 2)"
+// and its Resistance (ohms, InvenTree checks the units); several - each pair with its own value in Resistor Pins and
+// no Resistance. A resistor on its own (in a junction) has no pins - just its Resistance.
+
+const RES_PINS = 'resistor.pins';
+const RES_VALUE = 'resistor.value';
+interface ResRow { id: number; a: string; b: string; ohms: string }
+let resRowId = 0;
+const resRow = (a = '', b = '', ohms = ''): ResRow => ({ id: ++resRowId, a, b, ohms });
+
+// '120', '120R', '4.7k', '4k7', '1M', '120 Ω' -> ohms, null if it isn't a resistance (same as OMG's parse_ohms)
+function parseOhms(text: string): number | null {
+    const m = (text || '').trim().replace(',', '.').match(/^(\d+(?:\.\d+)?)\s*([rRkKmM]?)(\d*)\s*(?:ohms?|Ω)?$/i);
+    if (!m) return null;
+    const [, whole, letter, tail] = m;
+    if (tail && !letter) return null;
+    const n = parseFloat(tail && !whole.includes('.') ? `${whole}.${tail}` : whole);
+    return n * ({ '': 1, r: 1, k: 1e3, m: 1e6 } as Record<string, number>)[letter.toLowerCase()];
+}
+const trimNum = (n: number) => String(parseFloat(n.toPrecision(6)));
+const formatOhms = (n: number) => (n >= 1e6 ? `${trimNum(n / 1e6)} MΩ` : n >= 1e3 ? `${trimNum(n / 1e3)} kΩ` : `${trimNum(n)} Ω`);
+
+function readResistors(pins: string, value: string): ResRow[] {
+    const text = (pins || '').trim();
+    const pair = (p: string, ohms: string): ResRow => {
+        const [a = '', ...rest] = p.split(/[,\s]+/).map((t) => t.trim()).filter(Boolean);
+        return resRow(a, rest.join(', '), ohms.trim().replace(/^[\s,;=:]+/, ''));
+    };
+    let rows: ResRow[] = [];
+    if (text.includes('(')) rows = [...text.matchAll(/\(([^()]*)\)([^()]*)/g)].map((m) => pair(m[1], m[2]));
+    else if (text) rows = text.split(/[;\n]+/).filter((e) => e.trim()).map((e) => {
+        const [p, ...v] = e.split('=');
+        return pair(p, v.join('='));
+    });
+    if (!rows.length) return [resRow('', '', value || '')];
+    return rows.map((r) => ({ ...r, ohms: r.ohms || (rows.length === 1 ? value || '' : '') }));
+}
+
+function writeResistors(rows: ResRow[]): { pins: string; value: string } {
+    if (rows.length === 1) {
+        const [r] = rows;
+        const ohms = parseOhms(r.ohms);
+        return { pins: r.a || r.b ? `(${r.a}, ${r.b})` : '', value: ohms === null ? r.ohms.trim() : trimNum(ohms) };
+    }
+    return { pins: rows.map((r) => {
+        const ohms = parseOhms(r.ohms);
+        return `(${r.a}, ${r.b}) ${ohms === null ? r.ohms.trim() : formatOhms(ohms)}`.trim();
+    }).join(' '), value: '' };
+}
+
+function resistorProblems(rows: ResRow[]): string[][] {
+    const seen: string[] = [];
+    return rows.map((r) => {
+        const out: string[] = [];
+        const pins = [r.a.trim(), r.b.trim()];
+        if (rows.length > 1 && (!pins[0] || !pins[1])) out.push('Both pins');
+        else if ((pins[0] || pins[1]) && (!pins[0] || !pins[1])) out.push('Both pins, or neither (a resistor on its own)');
+        if (pins[0] && pins[0].toUpperCase() === pins[1].toUpperCase()) out.push('Two different pins');
+        const key = [...pins].map((p) => p.toUpperCase()).sort().join('|');
+        if (pins[0] && pins[1] && seen.includes(key)) out.push('Same pins as another resistor');
+        seen.push(key);
+        if (r.ohms.trim() && parseOhms(r.ohms) === null) out.push('Not a resistance - e.g. 120, 4.7k, 4k7, 1M');
+        if (rows.length > 1 && !r.ohms.trim()) out.push('Its resistance');
+        return out;
+    });
+}
+
+function ResistorsCard({ values, setValues, disabled, onProblems }: {
+    values: Record<string, string>; disabled: boolean; onProblems: (n: number) => void;
+    setValues: (f: (old: Record<string, string>) => Record<string, string>) => void;
+}) {
+    const pins = values[RES_PINS] || '';
+    const value = values[RES_VALUE] || '';
+    const [rows, setRows] = useState<ResRow[]>(() => readResistors(pins, value));
+    // read again when the saved values change underneath (loaded, saved, Discard) - not on every typed row
+    // biome-ignore lint/correctness/useExhaustiveDependencies: rows are only compared, not a reason to read again
+    useEffect(() => {
+        const now = writeResistors(rows);
+        if (now.pins !== pins || now.value !== value) setRows(readResistors(pins, value));
+    }, [pins, value]);
+    const problems = resistorProblems(rows);
+    const saved = writeResistors(rows);
+    const count = problems.filter((p) => p.length).length;
+    useEffect(() => { onProblems(count); }, [count, onProblems]);
+    useEffect(() => () => onProblems(0), [onProblems]);       // gone (another type picked): nothing to block
+    const change = (next: ResRow[]) => {
+        setRows(next);
+        const out = writeResistors(next);
+        setValues((old) => ({ ...old, [RES_PINS]: out.pins, [RES_VALUE]: out.value }));
+    };
+    const set = (i: number, patch: Partial<ResRow>) => change(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+    return (
+        <Card withBorder radius="md" padding="sm">
+            <Group justify="space-between" mb={4}>
+                <Text size="sm" fw={500}>Resistors<Help text="Each resistor in the plug: the two pins it's across and its resistance. Resistors may share a pin. Leave the pins blank for a resistor on its own (in a junction)." /></Text>
+                <Button size="compact-xs" variant="light" leftSection={<IconPlus size={14} />} disabled={disabled}
+                    onClick={() => change([...rows, resRow()])}>Add a resistor</Button>
+            </Group>
+            <Stack gap={6}>
+                {rows.map((r, i) => {
+                    const ohms = parseOhms(r.ohms);
+                    return (
+                    <Box key={r.id}>
+                        <Group gap="xs" wrap="nowrap" align="flex-end">
+                            <TextInput size="xs" w={80} label={i === 0 ? 'Pin' : undefined} placeholder="1" value={r.a} disabled={disabled}
+                                onChange={(e) => set(i, { a: e.currentTarget.value })} aria-label={`Resistor ${i + 1} first pin`} />
+                            <Text size="xs" c="dimmed" pb={6}>to</Text>
+                            <TextInput size="xs" w={80} label={i === 0 ? 'Pin' : undefined} placeholder="2" value={r.b} disabled={disabled}
+                                onChange={(e) => set(i, { b: e.currentTarget.value })} aria-label={`Resistor ${i + 1} second pin`} />
+                            <TextInput size="xs" w={150} label={i === 0 ? 'Resistance' : undefined} placeholder="120, 4.7k" value={r.ohms}
+                                disabled={disabled} onChange={(e) => set(i, { ohms: e.currentTarget.value })}
+                                aria-label={`Resistor ${i + 1} resistance`}
+                                rightSection={ohms !== null ? <Text size="xs" c="dimmed" pr={4}>{formatOhms(ohms)}</Text> : null}
+                                rightSectionWidth={ohms !== null ? 64 : undefined} />
+                            {rows.length > 1 && (
+                                <ActionIcon variant="subtle" color="red" mb={2} disabled={disabled} aria-label={`Remove resistor ${i + 1}`}
+                                    onClick={() => change(rows.filter((_r, j) => j !== i))}><IconTrash size={16} /></ActionIcon>
+                            )}
+                        </Group>
+                        {problems[i].length > 0 && <Text size="xs" c="red">{problems[i].join(' · ')}</Text>}
+                    </Box>
+                    );
+                })}
+            </Stack>
+            <Text size="xs" c="dimmed" mt={6}>Saved as Resistor Pins: {saved.pins || '(none - a resistor on its own)'}
+                {saved.value ? ` · Resistance ${saved.value} Ω` : ''}</Text>
+        </Card>
+    );
 }
 
 // Set on the Cavities / Accessories tabs - shown on Details as summary cards, not fields
 const ON_TABS = ['connector.cavity_map', 'connector.contact_count', 'connector.required_accessories',
     'connector.preferred_accessories'];
 
-function DetailsTab({ state, componentType, values, setValues, errors, ownOn, setOwnPins, goTab }: {
+function DetailsTab({ state, componentType, values, setValues, errors, ownOn, setOwnPins, goTab, onProblems }: {
     state: SetupState; componentType: string; values: Record<string, string>;
     setValues: (f: (old: Record<string, string>) => Record<string, string>) => void; errors: Record<string, string>;
-    ownOn: boolean; setOwnPins: (on: boolean) => void; goTab: (tab: string) => void;
+    ownOn: boolean; setOwnPins: (on: boolean) => void; goTab: (tab: string) => void; onProblems: (n: number) => void;
 }) {
     const profile = state.profiles[componentType];
     if (!profile) {
@@ -329,6 +462,8 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
     const connector = componentType === 'Connector';
     const own = profile.own_pins ?? [];
     const cavityMap = values['connector.cavity_map'] || '';
+    const locked = state.design?.roles || [];
+    const resistors = [...profile.required, ...profile.optional].includes(RES_PINS);
 
     const fieldInput = (role: string, title?: string) => {
         const field = state.fields[role];
@@ -345,9 +480,9 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
             label: <>{title || field.template}{field.units ? ` (${field.units})` : ''}<Help text={isRange
                 ? `${field.label} - mm² (0.5) or AWG (20 AWG); a plain number is mm²` : field.label} /></>,
             withAsterisk: required,
-            description: shown || undefined,
+            description: locked.includes(role) ? 'From its design in OMG' : shown || undefined,
             error: errors[role] || (!field.exists ? `No '${field.template}' template in InvenTree yet` : undefined),
-            disabled: !state.can_edit || !field.exists,
+            disabled: !state.can_edit || !field.exists || locked.includes(role),
         };
         if (state.colour_roles.includes(role)) {
             const data = value && !state.colours.includes(value) ? [value, ...state.colours] : state.colours;
@@ -377,8 +512,10 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
         return <TextInput key={role} {...common} value={value} onChange={(e) => set(e.currentTarget.value)} />;
     };
 
-    const required = profile.required.filter((r) => !(connector && ON_TABS.includes(r)));
-    const optional = profile.optional.filter((r) => !(connector && (ON_TABS.includes(r) || r === BACKSHELL || r in BACKSHELL_EXITS)));
+    const ownCard = (r: string) => resistors && (r === RES_PINS || r === RES_VALUE);
+    const required = profile.required.filter((r) => !(connector && ON_TABS.includes(r)) && !ownCard(r));
+    const optional = profile.optional.filter((r) => !(connector && (ON_TABS.includes(r) || r === BACKSHELL || r in BACKSHELL_EXITS))
+        && !ownCard(r));
     const backshell = connector && profile.optional.includes(BACKSHELL);
     const backshellOn = /^y/i.test(values[BACKSHELL] || '') || Object.keys(BACKSHELL_EXITS).some((r) => !!values[r]);
     // ticked: Backshell Included = Yes; off: it and the exits taken off (removed when saved)
@@ -410,6 +547,10 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
                             ? `Use: ${values['connector.preferred_accessories']}` : accessories.length ? '' : 'No preferred parts'}</Text>
                     </Card>
                 </SimpleGrid>
+            )}
+            {resistors && (
+                <ResistorsCard values={values} setValues={setValues} onProblems={onProblems}
+                    disabled={!state.can_edit || !state.fields[RES_PINS]?.exists || !state.fields[RES_VALUE]?.exists} />
             )}
             {optional.length > 0 && (
                 <Stack gap="xs">
@@ -963,6 +1104,7 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [saving, setSaving] = useState(false);
     const [recheck, setRecheck] = useState(0);         // bumped to check the part again (DataCheckBadge)
+    const [detailProblems, setDetailProblems] = useState(0);   // rows on Details that can't be saved yet (resistors)
     // "Wires go straight onto its own pins" (solder cups / captive contacts) - null: from the part's values
     const [ownPins, setOwnPins] = useState<boolean | null>(null);
     const [tab, setTab] = useState<string>(() => new URLSearchParams(window.location.search).get('tab') || 'details');
@@ -1054,7 +1196,8 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
                             <Title order={4}>{TITLE}</Title>
                             <Select size="xs" w={170} data={Object.keys(state.profiles)} value={componentType || null}
                                 placeholder="What is this part?" searchable allowDeselect={false}
-                                disabled={!state.can_edit || !state.fields['part.component_type']?.exists}
+                                disabled={!state.can_edit || !state.fields['part.component_type']?.exists
+                                    || !!state.design?.roles.includes('part.component_type')}
                                 onChange={(v) => setComponentType(v ?? '')}
                                 error={errors['part.component_type'] || (!state.fields['part.component_type']?.exists
                                     ? `No '${state.fields['part.component_type']?.template}' template in InvenTree yet` : undefined)} />
@@ -1075,8 +1218,12 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
                                 : <Group gap={6}><IconCheck size={15} color="var(--mantine-color-green-6)" />
                                     <Text size="sm" c="green.8">Everything OMG needs is set</Text></Group>}
                         {typeChanged && savedType && <Text size="xs" c="orange.8">Saving changes it from {savedType} to {componentType}.</Text>}
-                        {state.assembly && <Text size="xs" c="dimmed">An assembly built in InvenTree - it can be one of the accessory
-                            types (a splice plug, a resistor plug...) or InvenTree Only.</Text>}
+                        {state.design
+                            ? <Text size="xs" c="dimmed">Designed in OMG - its type, series, side, ways and loops come from its
+                                design: <Anchor size="xs" href={state.design.page} target="_blank">change them on its Plug Designer
+                                page</Anchor>. Everything else is set here.</Text>
+                            : state.assembly && <Text size="xs" c="dimmed">An assembly built in InvenTree - it can be one of the
+                                accessory types (a splice plug, a resistor plug...) or InvenTree Only.</Text>}
                     </Stack>
                 </Group>
                 <Group gap="xs" wrap="nowrap">
@@ -1104,8 +1251,8 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
                 <Tabs.Panel value="details" pt="md">
                     <Stack gap="md">
                         <DetailsTab state={state} componentType={componentType} values={values} setValues={setValues} errors={errors}
-                            ownOn={ownOn} setOwnPins={setOwnPins} goTab={goTab} />
-                        <SaveBar count={detailChanges} saving={saving} disabled={!state.can_edit || !componentType}
+                            ownOn={ownOn} setOwnPins={setOwnPins} goTab={goTab} onProblems={setDetailProblems} />
+                        <SaveBar count={detailChanges} saving={saving} disabled={!state.can_edit || !componentType || detailProblems > 0}
                             onSave={save} onDiscard={() => apply(state)} />
                     </Stack>
                 </Tabs.Panel>

@@ -227,6 +227,7 @@ def part_setup_state(part, config):
         "awg_roles": config.get("awg_roles", []),
         "accessory_types": config.get("accessory_types", []),
         "assembly": bool(part.assembly),
+        "design": omg_design(part, config),
     }
 
 
@@ -236,9 +237,16 @@ def assembly_profiles(config):
     return {k: v for k, v in (config.get("profiles") or {}).items() if k.lower() in allowed}
 
 
-def is_omg_assembly(part, config):
-    """An assembly OMG makes itself (a plug designed on OMG's Plug Designer) - set up from its design in OMG."""
-    return part.pk in set(config.get("omg_assemblies") or [])
+def omg_design(part, config):
+    """A plug designed in OMG: {"page": its Plug Designer page, "roles": the fields its design sets (locked here)},
+    else None."""
+    page = (config.get("omg_assembly_pages") or {}).get(str(part.pk))
+    if not page:
+        return None
+    plugin = _plugin()
+    base_url = (plugin.get_setting("OMG_HARNESS_API_URL") if plugin else "") or ""
+    return {"page": f"{base_url.rstrip('/')}{page}" if base_url else page,
+            "roles": list(config.get("omg_assembly_roles") or [])}
 
 
 def save_part_setup(part, config, component_type, values):
@@ -254,7 +262,15 @@ def save_part_setup(part, config, component_type, values):
             return {"part.component_type": f"An assembly can be one of: {', '.join(allowed)}."}, []
     if component_type is not None:
         values = {**values, "part.component_type": component_type}
+    design = omg_design(part, config)
+    for role in (design or {}).get("roles", []):     # its design sets these - changed on its Plug Designer page
+        name = _role_template(config, role)
+        if role in values and name and (str(values[role] or "").strip().lower()
+                                        != (get_part_parameter_str(part, name) or "").strip().lower()):
+            errors[role] = "Set by its design in OMG - change it on the plug's Plug Designer page."
     for role, raw in values.items():
+        if role in errors:
+            continue
         name = _role_template(config, role)
         if not name:
             errors[role] = "OMG doesn't know this field."

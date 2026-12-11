@@ -330,15 +330,15 @@ class OmgHarnessImportPlugin(AppMixin, UrlsMixin, SettingsMixin, UserInterfaceMi
         # "OMG Setup" on every part (wires, connectors, contacts, seals, blanks, accessories): one panel with tabs -
         # Details (Component Type and what OMG needs), Cavities (connectors) and Accessories / Fits (connectors and
         # accessories). The panel decides its tabs from the part's saved type, so a type saved there shows its tabs
-        # straight away. An assembly built in InvenTree (a splice plug, a resistor plug) gets it too - its type one
-        # of the accessory types or InvenTree Only - but not an OMG harness or a plug designed in OMG (set up there).
+        # straight away. An assembly gets it too - one built in InvenTree (a splice plug, a resistor plug: one of the
+        # accessory types or InvenTree Only) and a plug designed in OMG (the fields its design sets are locked there,
+        # with a link to its Plug Designer page) - but not an OMG harness.
         is_omg_harness = (get_part_parameter_str(part, HARNESS_MARKER_PARAM) or "").strip().lower() == "true"
-        setup = not part.assembly
+        setup = not is_omg_harness
         component_type = ""
         if part.assembly and not is_omg_harness:
-            from .part_setup import _role_template, is_omg_assembly, omg_part_config
+            from .part_setup import _role_template, omg_part_config
             config, _error = omg_part_config(self)
-            setup = not (config and is_omg_assembly(part, config))
             type_name = _role_template(config or {}, "part.component_type")
             component_type = (get_part_parameter_str(part, type_name) if type_name else "") or ""
         if setup:

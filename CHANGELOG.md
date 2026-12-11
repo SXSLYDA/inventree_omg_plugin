@@ -6,6 +6,11 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
+## 0.6.25 — 2026-12-11
+
+- **Resistor plugs with several resistors** (OMG Setup, Details): a Resistors table replaces the Resistance and Resistor Pins fields - one row per resistor, its two pins and its resistance (120, 4.7k, 4k7, 1M), Add a resistor / remove. Resistors may share a pin (120 Ω across 1-2, 280 Ω across 2-3). Saved as OMG reads it: one resistor = Resistor Pins "(1, 2)" + Resistance in ohms; several = "(1, 2) 120 Ω (2, 3) 280 Ω" and no Resistance. Pins blank = a resistor on its own (in a junction). Save waits until every row is complete. Needs OMG v169 (shared pins allowed). Panel change - build without `-SkipBuild`.
+- **OMG Setup on loop / splice plugs designed in OMG**: they were assemblies, so the panel was hidden. It now shows, with the fields their design sets (Component Type, Connector Series, Side, Ways, Bussed Pins) locked and a link to the plug's Plug Designer page; the rest (gauges, Fits...) is set here. The server refuses a change to a locked field. Needs OMG v169 (config `omg_assembly_pages`, `omg_assembly_roles`). Panel change - build without `-SkipBuild`.
+
 ## 0.6.24 — 2026-12-06
 
 - **Required Accessories typed in InvenTree must name OMG's accessory types** (`required_accessories.py`, ValidationMixin): "Lok", "Grommet" or a type fitted only from the wiring diagram (Cap, Splice Plug, Resistor) is refused, listing the types; "Lock, Secondary Lock x2" and "none" are fine. A type not in the cached config is checked against a fresh read first. Needs OMG v146 (config `diagram_only_types`). Tests: `test_required_accessories.py` (3).
