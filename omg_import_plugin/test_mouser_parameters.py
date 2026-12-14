@@ -44,6 +44,16 @@ class MouserParameterTests(unittest.TestCase):
         self.assertEqual(guess_component_type({'description': 'TPA secondary lock 12P'}), 'Secondary Lock')
         self.assertEqual(guess_component_type({'description': 'Fuse 10A'}), '')
 
+    def test_sealed_connector_not_a_seal(self):
+        # "Enhanced seal" is the housing's own seal - a Deutsch housing part number, or a connector with a way count
+        self.assertEqual(guess_component_type({'mpn': 'HDP24-24-23PE-L017',
+                                               'description': 'Heavy Duty Power Connectors 23 Pin, Enhanced seal'}),
+                         'Connector')
+        self.assertEqual(guess_component_type({'description': 'Automotive Connectors 12 position receptacle seal'}),
+                         'Connector')
+        self.assertEqual(guess_component_type({'mpn': '0413-204-2005', 'description': 'Wire seal 16-18 AWG'}), 'Seal')
+        self.assertEqual(guess_component_type({'description': 'Interface seal for DT connector'}), 'Seal')
+
     def test_wire(self):
         self.assertEqual(dict(omg_parameters(WIRE, CONFIG)), {
             'Component Type': 'Wire', 'Gauge AWG': '18', 'Insulation Type': 'TXL', 'Primary Color': 'Red',

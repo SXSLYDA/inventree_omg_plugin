@@ -6,6 +6,14 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
+## 0.6.26 — 2026-12-14
+
+- **Sealed connectors no longer typed as Seal** (Mouser import, Auto-fill): a description like "Heavy Duty Power Connectors 23 Pin, Enhanced seal" made HDP24-24-23PE-L017 a Seal. When the words say Seal (or, in Auto-fill, Contact - "23 Pin") but the part is plainly a connector - a Deutsch housing part number (DT, DTM, DTP, DRC, AEC, HD10, HD30, HDP20) or a connector / housing / receptacle word with a way count - it's a Connector. Only Seal is overridden, so wedgelocks, boots and caps keep their types.
+- **Connector Series from the Deutsch part number** (Auto-fill): a blank Connector Series is filled from the housing's family - DT, DTM, DTP, DRC, AEC, HD10 (HD1x), HDP20 (HDP2x, else HDP or HD), HD30 (HD3x / HDB3x / HDN3x, else HD) - in the Connector Series list's own spelling, and only when the list has it.
+- **HDP20 24-47 insert** (Auto-fill): 47 cavities numbered 1-47, size 20 contacts.
+- **Junctions, splice and resistor plugs left alone** (Auto-fill, Relate by series): Deutsch DT / DTM / DTP parts with a modification suffix - P0xx (P007 junction, P021 / P026 / P028 splice plugs, P006 resistor), PPxx (PP01 resistor), EPxx (EP10 resistor plug, EP13 splice plug) - get no worked-out cavity map or series and are never bulk-related; their cavities are joined or moulded, so a person sets them up. (E00x hardware suffixes are still plain connectors.)
+- **Relate by series** - new tab on the OMG Parts dashboard item: every connector with a Cavity Map and the contacts / blanks of its mapped series (Contact Series compared OMG's way) it isn't related to yet, ticked by default; untick what doesn't fit and Relate. Creates the PartRelated rows and tells OMG in one refresh. Never un-relates anything. New endpoint `relate-series/` (GET preview, POST apply - needs change-part permission). No migration. Panel change - build without `-SkipBuild`.
+
 ## 0.6.25 — 2026-12-11
 
 - **Resistor plugs with several resistors** (OMG Setup, Details): a Resistors table replaces the Resistance and Resistor Pins fields - one row per resistor, its two pins and its resistance (120, 4.7k, 4k7, 1M), Add a resistor / remove. Resistors may share a pin (120 Ω across 1-2, 280 Ω across 2-3). Saved as OMG reads it: one resistor = Resistor Pins "(1, 2)" + Resistance in ohms; several = "(1, 2) 120 Ω (2, 3) 280 Ω" and no Resistance. Pins blank = a resistor on its own (in a junction). Save waits until every row is complete. Needs OMG v169 (shared pins allowed). Panel change - build without `-SkipBuild`.

@@ -113,11 +113,26 @@ def harness_listing(data):
     return bool(HARNESS_CATEGORIES.search(category)) and not NOT_HARNESS_CATEGORIES.search(category)
 
 
+# A connector housing, whatever else its description says ("..., Enhanced seal" on a Deutsch HDP20 is the housing's
+# seal, not a Seal part): a Deutsch housing part number, or a connector word with a way count
+DEUTSCH_HOUSING_PN = re.compile(r'^(?:DT[MP]?0[46]-|DRC\d{2}-|AEC\d{2}-|HD1[046]-|HD(?:P2|[BN]?3)[46]-)', re.I)
+_CONNECTOR_WORD = re.compile(r'connector|housing|receptacle|\bplug\b')
+_WAY_COUNT = re.compile(r'\b\d{1,3}\s*(?:p\b|pos\b|position|ways?\b|pins?\b|contacts\b|cavit)')
+
+
+def _is_connector(data, text):
+    if DEUTSCH_HOUSING_PN.match(str(data.get('mpn') or '').strip()):
+        return True
+    return bool(_CONNECTOR_WORD.search(text) and (data.get('contact_count') or _WAY_COUNT.search(text)))
+
+
 def guess_component_type(data):
     """Component Type for a Mouser result, or '' if nothing is clear."""
     text = _text(data)
     for ctype, patterns in TYPE_WORDS:
         if any(re.search(p, text) for p in patterns):
+            if ctype == 'Seal' and _is_connector(data, text):
+                return 'Connector'        # a sealed connector, not a seal
             return ctype
     return ''
 

@@ -522,6 +522,135 @@ function AutoFill({ context }: { context: InvenTreePluginContext }) {
     );
 }
 
+const RELATE_URL = '/plugin/omg-harness-import/relate-series/';
+
+interface RelatePart { pk: number; name: string; component_type: string; }
+interface RelateItem { part: { pk: number; name: string; description: string }; series: string[]; add: RelatePart[]; }
+interface RelatePreview { items: RelateItem[]; connectors_checked: number; skipped: string[]; }
+
+// key of one connector - part pair
+const pairKey = (connector: number, part: number) => `${connector}:${part}`;
+
+function RelateBySeries({ context }: { context: InvenTreePluginContext }) {
+    const [preview, setPreview] = useState<RelatePreview | null>(null);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [picked, setPicked] = useState<Set<string>>(new Set());
+    const [applying, setApplying] = useState(false);
+    const [result, setResult] = useState<{ related: number; connectors: number } | null>(null);
+
+    const load = useCallback(async () => {
+        setLoading(true);
+        setError(null);
+        try {
+            const response = await context.api.get(RELATE_URL, { timeout: READ_TIMEOUT_MS });
+            if (response.data.error) throw new Error(response.data.error);
+            setPreview(response.data);
+            setPicked(new Set((response.data.items || []).flatMap((i: RelateItem) => i.add.map((p) => pairKey(i.part.pk, p.pk)))));
+        } catch (err) {
+            setError(apiError(err, "Couldn't find the parts to relate."));
+        } finally {
+            setLoading(false);
+        }
+    }, [context.api]);
+
+    const items = preview?.items || [];
+    const toggle = (keys: string[], on: boolean) => setPicked((old) => {
+        const next = new Set(old);
+        keys.forEach((k) => (on ? next.add(k) : next.delete(k)));
+        return next;
+    });
+
+    const runApply = async () => {
+        setApplying(true);
+        setResult(null);
+        try {
+            const chosen = items
+                .map((i) => ({ part: i.part.pk, add: i.add.filter((p) => picked.has(pairKey(i.part.pk, p.pk))).map((p) => p.pk) }))
+                .filter((i) => i.add.length);
+            const response = await context.api.post(RELATE_URL, { items: chosen }, { timeout: WRITE_TIMEOUT_MS });
+            setResult(response.data);
+            await load();
+        } catch (err) {
+            setError(apiError(err, 'Relating the parts failed.'));
+        } finally {
+            setApplying(false);
+        }
+    };
+
+    if (!preview) {
+        return (
+            <Stack gap="xs">
+                <Group gap={6} wrap="nowrap">
+                    <Text size="sm">Relate each connector to the contacts and blanks of the series in its Cavity Map.</Text>
+                    <Help text={'A connector mapped "1-12: DT-16" is offered every part whose Contact Series is DT-16 that it isn\'t related to yet. Junctions, splice and resistor plugs (DT...-P007, -P021, -PP01, -EP10 ...) are left out. Nothing is un-related - you see everything before it\'s saved.'} />
+                </Group>
+                {error && <Alert color="red">{error}</Alert>}
+                <Group><Button size="xs" onClick={load} loading={loading}>Find parts to relate</Button></Group>
+            </Stack>
+        );
+    }
+
+    return (
+        <Stack gap="xs">
+            <Group justify="space-between">
+                <Text size="xs" c="dimmed">
+                    {items.length} of {preview.connectors_checked} mapped connectors are missing parts of their series - untick anything that doesn't fit.
+                </Text>
+                <Tooltip label="Look again"><ActionIcon variant="subtle" onClick={load} loading={loading}><IconRefresh size={16} /></ActionIcon></Tooltip>
+            </Group>
+            {error && <Alert color="red">{error}</Alert>}
+            {result && (
+                <Alert color="green" p="xs">
+                    <Text size="xs" fw={600}>{result.related} parts related to {result.connectors} connectors - OMG has been told.</Text>
+                </Alert>
+            )}
+            {preview.skipped.length > 0 && (
+                <Text size="xs" c="dimmed">Left for you (junction / splice / resistor plugs): {preview.skipped.slice(0, 10).join(', ')}
+                    {preview.skipped.length > 10 && ` and ${preview.skipped.length - 10} more`}</Text>
+            )}
+            <div style={{ maxHeight: 340, overflowY: 'auto' }}>
+                <Table withTableBorder verticalSpacing={2}>
+                    <Table.Tbody>
+                        {items.map((i) => {
+                            const keys = i.add.map((p) => pairKey(i.part.pk, p.pk));
+                            const all = keys.every((k) => picked.has(k));
+                            return (
+                                <Table.Tr key={i.part.pk}>
+                                    <Table.Td w={30}>
+                                        <Checkbox size="xs" checked={all} indeterminate={!all && keys.some((k) => picked.has(k))}
+                                            onChange={() => toggle(keys, !all)} />
+                                    </Table.Td>
+                                    <Table.Td w="30%">
+                                        <PartLink context={context} pk={i.part.pk} name={i.part.name} />
+                                        <Text size="xs" c="dimmed">{i.series.join(', ')}</Text>
+                                    </Table.Td>
+                                    <Table.Td>
+                                        <Group gap="md">
+                                            {i.add.map((p) => {
+                                                const k = pairKey(i.part.pk, p.pk);
+                                                return (
+                                                    <Checkbox key={k} size="xs" checked={picked.has(k)} onChange={() => toggle([k], !picked.has(k))}
+                                                        label={`${p.name}${p.component_type ? ` (${p.component_type})` : ''}`} />
+                                                );
+                                            })}
+                                        </Group>
+                                    </Table.Td>
+                                </Table.Tr>
+                            );
+                        })}
+                    </Table.Tbody>
+                </Table>
+            </div>
+            <Group>
+                <Button size="xs" onClick={runApply} loading={applying} disabled={!picked.size}>
+                    Relate {picked.size} {picked.size === 1 ? 'part' : 'parts'}
+                </Button>
+            </Group>
+        </Stack>
+    );
+}
+
 interface SyncRow { part: number; name: string; ipn: string; error: string; unchecked: boolean; attempts: number; since: string; }
 const SYNC_URL = '/plugin/omg-harness-import/omg-sync/';
 
@@ -603,6 +732,7 @@ function OMGPartsItem({ context }: { context: InvenTreePluginContext }) {
                         Needs setup
                     </Tabs.Tab>
                     <Tabs.Tab value="fill">Auto-fill</Tabs.Tab>
+                    <Tabs.Tab value="relate">Relate by series</Tabs.Tab>
                     <Tabs.Tab value="sync" rightSection={waiting ? <Badge size="xs" color="red">{waiting}</Badge> : null}>
                         Not in OMG
                     </Tabs.Tab>
@@ -610,6 +740,7 @@ function OMGPartsItem({ context }: { context: InvenTreePluginContext }) {
                 <Tabs.Panel value="pending" pt="xs"><PendingPartsItem context={context} onCount={setPending} /></Tabs.Panel>
                 <Tabs.Panel value="setup" pt="xs"><NeedsSetup context={context} onCount={setProblems} /></Tabs.Panel>
                 <Tabs.Panel value="fill" pt="xs"><AutoFill context={context} /></Tabs.Panel>
+                <Tabs.Panel value="relate" pt="xs"><RelateBySeries context={context} /></Tabs.Panel>
                 <Tabs.Panel value="sync" pt="xs"><NotInOmg context={context} onCount={setWaiting} /></Tabs.Panel>
             </Tabs>
         </Stack>

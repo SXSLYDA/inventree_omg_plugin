@@ -372,6 +372,40 @@ class BulkFillView(APIView):
         return Response(apply(None, config, items))
 
 
+
+class RelateSeriesView(APIView):
+    """
+    The OMG Parts widget's "Relate by series" tab (relate_series.py).
+    GET  /plugin/omg-harness-import/relate-series/ - every connector with a Cavity Map and the contacts / blanks
+         of its series it isn't related to yet. Writes nothing.
+    POST /plugin/omg-harness-import/relate-series/ {"items": [{part, add: [pk]}]} - relate the ticked ones
+         (never un-relates). Needs permission to change parts.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from plugin.registry import registry
+        from .part_setup import omg_part_config
+        from .relate_series import preview
+        config, error = omg_part_config(registry.get_plugin("omg-harness-import"))
+        if error:
+            return Response({"error": error, "items": []})
+        return Response(preview(config))
+
+    def post(self, request):
+        from plugin.registry import registry
+        from .part_setup import omg_part_config
+        from .relate_series import apply
+        if not (request.user.is_superuser or request.user.has_perm("part.change_part")):
+            return Response({"detail": "You don't have permission to change parts."}, status=status.HTTP_403_FORBIDDEN)
+        items = request.data.get("items") or []
+        if not isinstance(items, list) or not items:
+            return Response({"detail": "Tick at least one connector."}, status=status.HTTP_400_BAD_REQUEST)
+        config, error = omg_part_config(registry.get_plugin("omg-harness-import"))
+        if error:
+            return Response({"detail": error}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(apply(config, items))
+
 class DataCheckView(APIView):
     """
     GET /plugin/omg-harness-import/data-check/[?refresh=1][&part=<pk>]
@@ -689,6 +723,7 @@ urlpatterns = [
     path("batches/<int:batch_id>/", BatchDetailView.as_view(), name="omg-batch-detail"),
     path("pending-parts/", PendingPartsView.as_view(), name="omg-pending-parts"),
     path("data-check/", DataCheckView.as_view(), name="omg-data-check"),
+    path("relate-series/", RelateSeriesView.as_view(), name="omg-relate-series"),
     path("bulk-fill/", BulkFillView.as_view(), name="omg-bulk-fill"),
     path("harness-search/", HarnessSearchProxyView.as_view(), name="omg-harness-search"),
     path("import-harness/", HarnessImportView.as_view(), name="omg-import-harness"),

@@ -32,7 +32,7 @@ lists have values - each value matched to its list's spelling.
 import re
 
 from .gauge_autofill import awg_for_mm2, mm2_for_awg, normalise_awg
-from .mouser_parameters import omg_values
+from .mouser_parameters import DEUTSCH_HOUSING_PN, omg_values
 from .part_setup import _set_parameter, _template
 from .selection_lists import lists_for_roles, role_list
 from .selection_match import join_items, split_items, suggest
@@ -113,9 +113,43 @@ _HD_CYLINDRICAL = re.compile(r'^HD(?:P2|[BN]?3)[46]-(18|24)-(\d{1,2})[PS]([NTE])
 HD_INSERTS = {
     '18-8': ('A-H', '12'), '18-14': ('A-H, J-N, P', '16'), '18-21': ('1-21', '20'),
     '24-16': ('A-H, J-N, P, R-S', '12'), '24-23': ('A-H, J-X', '16'), '24-31': ('1-31', '16'),
-    '24-33': ('1-33', '20'),
+    '24-33': ('1-33', '20'), '24-47': ('1-47', '20'),
 }
-HD_INSERT_COUNT = {'18-8': 8, '18-14': 14, '18-21': 21, '24-16': 16, '24-23': 23, '24-31': 31, '24-33': 33}
+HD_INSERT_COUNT = {'18-8': 8, '18-14': 14, '18-21': 21, '24-16': 16, '24-23': 23, '24-31': 31, '24-33': 33,
+                   '24-47': 47}
+# Deutsch DT / DTM / DTP housings with a modification suffix aren't plain connectors (Tyler, 14 Dec 2026):
+# P007 a junction, P021 / P026 / P028 / EP13 splice plugs, PP01 / P006 / EP10 resistor plugs - their cavities
+# are moulded / joined, so no cavity map, series or related contacts are worked out for them. (DT04-12PA-E004:
+# E00x is the housing's hardware, a plain connector.)
+_DEUTSCH_SPECIAL = re.compile(r'^DT[MP]?0[46]-\S*-(?:P\d{3}|PP\d{2}|EP\d{2})$', re.I)
+# The Connector Series a Deutsch housing's part number says: the family, most specific first (the list's own
+# spelling decides - suggest())
+_DEUTSCH_FAMILY = (
+    (re.compile(r'^(DTM|DTP|DT)0[46]-', re.I), lambda m: [m.group(1).upper()]),
+    (re.compile(r'^(DRC|AEC)\d{2}-', re.I), lambda m: [m.group(1).upper()]),
+    (re.compile(r'^HD1[046]-', re.I), lambda m: ['HD10', 'HD']),
+    (re.compile(r'^HDP2[46]-', re.I), lambda m: ['HDP20', 'HDP', 'HD']),
+    (re.compile(r'^HD[BN]?3[46]-', re.I), lambda m: ['HD30', 'HD']),
+)
+
+
+def deutsch_special(name):
+    """True for a Deutsch DT / DTM / DTP part with a modification suffix - a junction, splice or resistor plug."""
+    return bool(_DEUTSCH_SPECIAL.match(str(name or '').strip()))
+
+
+def deutsch_series(name, series_list=None):
+    """The Connector Series of a Deutsch housing from its part number ('' if not one) - in the list's spelling when
+    the list has values (and '' when it has none of them)."""
+    name = str(name or '').strip()
+    for regex, families in _DEUTSCH_FAMILY:
+        m = regex.match(name)
+        if m:
+            wanted = families(m)
+            if not series_list:
+                return wanted[0]
+            return next((hit for hit in (suggest(w, series_list) for w in wanted) if hit), '')
+    return ''
 HD_SEAL_MAX_OD = {'20': {'N': 2.41, 'T': 2.41, 'E': 2.41}, '16': {'N': 3.40, 'T': 3.40, 'E': 3.05},
                   '12': {'N': 4.32, 'T': 4.32, 'E': 4.01}}
 # Contact plating from the description ("..., gold", "..., nickel", "CuSn, pre-tin"):
@@ -202,12 +236,13 @@ def _norm_text(text):
     return re.sub(r'\s+', ' ', _DASHES.sub('-', str(text or ''))).strip()
 
 
-def guess_type(description, category=''):
+def guess_type(description, category='', name=''):
     text = _norm_text(description).lower()
-    for ctype, patterns in TYPE_RULES:
-        if any(re.search(p, text) for p in patterns):
-            return ctype       # '' = deliberately left for a person
-    return ''
+    ctype = next((ctype for ctype, patterns in TYPE_RULES if any(re.search(p, text) for p in patterns)), None)
+    if ctype in (None, 'Seal', 'Contact') and DEUTSCH_HOUSING_PN.match(str(name or '').strip()) \
+            and not deutsch_special(name):
+        return 'Connector'     # a Deutsch housing, however its description reads ("23 Pin, Enhanced seal")
+    return ctype or ''         # '' = deliberately left for a person (or nothing matched)
 
 
 def _colours(text, colour_rows):
@@ -284,7 +319,7 @@ def _proposals(part, config, lists, current):
     profiles = config.get('profiles') or {}
     ctype = next((k for k in profiles if k.lower() == own_type.lower()), '') if own_type else ''
     if not ctype:
-        ctype = guess_type(part.description, part.category.name if part.category_id else '')
+        ctype = guess_type(part.description, part.category.name if part.category_id else '', part.name)
     if not ctype or ctype not in profiles:
         return '', bool(own_type), {}
     data = mouser_like(part, config)
@@ -300,7 +335,12 @@ def _proposals(part, config, lists, current):
         if angle:
             values['accessory.exit_angle'] = {'90': '90', '45': '45', '180': 'Straight', '0': 'Straight'}.get(
                 angle.group(1), '')
-    if ctype == 'Connector' and not _MOLDED.search(data['description']):
+    if ctype == 'Connector' and deutsch_special(part.name):
+        values.pop('connector.cavity_map', None)        # a junction / splice / resistor plug - left for a person
+    elif ctype == 'Connector' and not _MOLDED.search(data['description']):
+        series = deutsch_series(part.name, lists.get('connector.series'))
+        if series and not values.get('connector.series'):
+            values['connector.series'] = series
         cavity_map, count = deutsch_cavity_map(part.name, data.get('contact_count'), part.description)
         own_count = (current.get((((config.get('roles') or {}).get('connector.contact_count') or {})
                                   .get('template') or '').lower()) or '').strip()
