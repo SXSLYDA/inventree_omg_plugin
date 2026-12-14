@@ -11,7 +11,7 @@ if not settings.configured:                 # on its own: the plugin's modules o
     settings.configure()
 
 from .bulk_fill import HD_INSERT_COUNT, deutsch_cavity_map, deutsch_series, deutsch_special, guess_type  # noqa: E402
-from .relate_series import map_series, plan  # noqa: E402
+from .relate_series import connector_takes, contact_kind, map_series, plan  # noqa: E402
 
 SERIES = ['DT', 'DTM', 'DTP', 'DRC', 'AEC', 'HD10', 'HD30', 'HDP20']
 
@@ -61,6 +61,41 @@ class RelateBySeriesTests(unittest.TestCase):
                          ['DT-16', 'HDP-16', 'HDP-20'])
         self.assertEqual(map_series(''), [])
 
+    def test_kinds(self):
+        self.assertEqual(contact_kind('0460-202-16141'), 'pin')
+        self.assertEqual(contact_kind('0462-201-16141'), 'socket')
+        self.assertEqual(contact_kind('1060-16-0122'), 'pin')
+        self.assertEqual(contact_kind('1062-16-0122'), 'socket')
+        self.assertEqual(contact_kind('12345', 'Socket contact, size 16, gold'), 'socket')
+        self.assertEqual(contact_kind('12345', 'Male pin 1.5mm'), 'pin')
+        self.assertEqual(contact_kind('12345', 'Contact, size 16'), '')
+        self.assertEqual(connector_takes('DT04-2P'), 'pin')
+        self.assertEqual(connector_takes('DT06-2S'), 'socket')
+        self.assertEqual(connector_takes('DTM06-12SA'), 'socket')
+        self.assertEqual(connector_takes('HDP26-24-23SE'), 'socket')
+        self.assertEqual(connector_takes('HDP24-18-14PE'), 'pin')
+        self.assertEqual(connector_takes('DRC12-40PD'), 'pin')
+        self.assertEqual(connector_takes('1-967616-1', 'Plug'), 'socket')
+        self.assertEqual(connector_takes('1-967616-1', 'Receptacle'), 'pin')
+        self.assertEqual(connector_takes('1-967616-1'), '')
+
+    def test_pins_and_sockets_dont_swap(self):
+        pin = {'pk': 20, 'name': '0460-202-16141', 'component_type': 'Contact'}
+        socket = {'pk': 21, 'name': '0462-201-16141', 'component_type': 'Contact'}
+        odd = {'pk': 22, 'name': 'X-16', 'description': 'Contact, size 16', 'component_type': 'Contact'}
+        blank = {'pk': 23, 'name': '0413-217-1605', 'component_type': 'Blank'}
+        by_key, keys = {'dt16': [pin, socket, odd, blank]}, {'DT-16': 'dt16'}
+        conns = [{'pk': 1, 'name': 'DT04-2P', 'description': '', 'map': '1-2: DT-16', 'related': set()},
+                 {'pk': 2, 'name': 'DT06-2S', 'description': '', 'map': '1-2: DT-16', 'related': set()},
+                 {'pk': 3, 'name': 'ABC-2', 'description': '', 'map': '1-2: DT-16', 'related': set(), 'side': ''}]
+        out = {o['part']['pk']: {p['pk']: p['unsure'] for p in o['add']} for o in plan(conns, by_key, keys)}
+        self.assertEqual(out[1], {20: False, 22: True, 23: False})      # pins only, never the socket
+        self.assertEqual(out[2], {21: False, 22: True, 23: False})      # sockets only
+        self.assertEqual(out[3], {20: True, 21: True, 22: True, 23: False})   # can't tell: offered, not ticked
+        conns[0]['related'] = {21}                                      # a socket already on a pin housing
+        first = plan(conns[:1], by_key, keys)[0]
+        self.assertEqual(first['wrong'], [{'pk': 21, 'name': '0462-201-16141'}])
+
     def test_plan(self):
         contact = {'pk': 10, 'name': '0462-201-16141', 'component_type': 'Contact'}
         blank = {'pk': 11, 'name': '0413-204-2005', 'component_type': 'Blank'}
@@ -68,7 +103,7 @@ class RelateBySeriesTests(unittest.TestCase):
         keys = {'DT-16': 'dt16', 'dt 16': 'dt16'}
         connectors = [
             {'pk': 1, 'name': 'DT06-2S', 'description': '', 'map': '1-2: DT-16 / individual', 'related': {10}},
-            {'pk': 2, 'name': 'DT04-2P', 'description': '', 'map': '1-2: dt 16', 'related': {10, 11}},
+            {'pk': 2, 'name': 'DT06-3S', 'description': '', 'map': '1-3: dt 16', 'related': {10, 11}},
             {'pk': 3, 'name': 'DT04-08PB-P021', 'description': '', 'map': '1-8: DT-16', 'related': set()},
         ]
         out = plan(connectors, by_key, keys)

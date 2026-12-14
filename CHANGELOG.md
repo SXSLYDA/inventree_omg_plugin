@@ -6,6 +6,10 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
+## 0.6.27 — 2026-12-15
+
+- **Relate by series keeps pins and sockets apart**: 0.6.26 offered every contact of a series to every connector, ticked, so a DT04 (pins) got 0462 sockets and a DT06 (sockets) got 0460 pins. Now P housings (DT04, HDP24-...P, DRC...P) and Receptacles are only offered pins (0460 / 1060, or "pin" / "male" in the description), and S housings (DT06, ...S) and Plugs only sockets (0462 / 1062, "socket" / "female"). A contact or connector whose kind can't be told is offered unticked, marked "pin or socket?". A contact already related the wrong way round is flagged in orange on its connector - remove it in the Cavities tab (this tab never un-relates). Blanks and seals fit either. No migration. Panel change - build without `-SkipBuild`. Tests in `test_deutsch_parts.py`.
+
 ## 0.6.26 — 2026-12-14
 
 - **Sealed connectors no longer typed as Seal** (Mouser import, Auto-fill): a description like "Heavy Duty Power Connectors 23 Pin, Enhanced seal" made HDP24-24-23PE-L017 a Seal. When the words say Seal (or, in Auto-fill, Contact - "23 Pin") but the part is plainly a connector - a Deutsch housing part number (DT, DTM, DTP, DRC, AEC, HD10, HD30, HDP20) or a connector / housing / receptacle word with a way count - it's a Connector. Only Seal is overridden, so wedgelocks, boots and caps keep their types.

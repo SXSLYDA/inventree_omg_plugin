@@ -9,6 +9,10 @@ norm_series call for everything) it isn't related to yet, for a person to tick a
   preview(config) -> {'items': [{part: {pk, name, description}, series: [..], add: [part info]}], 'skipped': [..]}
   apply(config, items) -> relates the ticked parts: [{part, add: [pks]}] -> {'related': n, 'connectors': n}
 
+Pins and sockets don't swap: a contact is only offered to a connector that takes its kind - Deutsch P housings
+(DT04, HDP24-...P) and Receptacles take pins, S housings (DT06, ...S) and Plugs take sockets. A contact or connector
+whose kind can't be told is still offered, but not ticked ('unsure'). Blanks and seals fit either.
+
 Left out: Deutsch junctions / splice / resistor plugs (bulk_fill.deutsch_special - nothing is crimped into
 them), assemblies, and Solder cavities (no contacts). Nothing is ever un-related here.
 """
@@ -17,6 +21,34 @@ import re
 from .bulk_fill import deutsch_special
 
 SOLDER = 'solder'
+PIN, SOCKET = 'pin', 'socket'
+
+# Deutsch contacts: 0460 / 1060 = pin, 0462 / 1062 = socket
+_DEUTSCH_CONTACT_KIND = re.compile(r'^(?:04|10)6([02])-')
+# Deutsch housings: the letter after the way count - P = pins, S = sockets
+_DEUTSCH_HOUSING_KIND = re.compile(r'^(?:DT[MP]?0[46]-0?\d{1,2}|DRC\d{2}-\d{2}|AEC\d{2}-\d{2}|HD1[046]-\d-\d+|'
+                                   r'HD(?:P2|[BN]?3)[46]-\d{2}-\d{1,2})([PS])', re.I)
+_SOCKET_WORDS = re.compile(r'\b(?:socket|female|receptacle contact)\b', re.I)
+_PIN_WORDS = re.compile(r'\b(?:pin|male|tab)\b', re.I)
+
+
+def contact_kind(name, description=''):
+    """'pin', 'socket' or '' (can't tell) for a contact, from its Deutsch part number or its description."""
+    m = _DEUTSCH_CONTACT_KIND.match(str(name or '').strip())
+    if m:
+        return PIN if m.group(1) == '0' else SOCKET
+    text = str(description or '')
+    socket, pin = bool(_SOCKET_WORDS.search(text)), bool(_PIN_WORDS.search(text))
+    return SOCKET if socket and not pin else PIN if pin and not socket else ''
+
+
+def connector_takes(name, side=''):
+    """The contact kind a connector takes: its Deutsch part number's P / S, else its Side (Receptacle = pins,
+    Plug = sockets - OMG's convention); '' when neither says."""
+    m = _DEUTSCH_HOUSING_KIND.match(str(name or '').strip())
+    if m:
+        return PIN if m.group(1).upper() == 'P' else SOCKET
+    return {'receptacle': PIN, 'plug': SOCKET}.get(str(side or '').strip().lower(), '')
 
 
 def map_series(text):
@@ -45,15 +77,25 @@ def plan(connectors, by_key, keys):
         if deutsch_special(c['name']):
             continue
         series = map_series(c['map'])
-        wanted, seen = [], set()
+        takes = connector_takes(c['name'], c.get('side', ''))
+        wanted, wrong, seen = [], [], set()
         for s in series:
             for p in by_key.get(keys.get(s), []):
-                if p['pk'] not in c['related'] and p['pk'] != c['pk'] and p['pk'] not in seen:
-                    seen.add(p['pk'])
-                    wanted.append(p)
-        if wanted:
+                if p['pk'] == c['pk'] or p['pk'] in seen:
+                    continue
+                seen.add(p['pk'])
+                kind = contact_kind(p['name'], p.get('description', '')) if p.get('component_type') == 'Contact' else ''
+                if kind and takes and kind != takes:
+                    if p['pk'] in c['related']:
+                        wrong.append(p)         # already related the wrong way round - for a person to undo
+                    continue                    # a pin for a socket housing, or the other way round
+                if p['pk'] in c['related']:
+                    continue
+                wanted.append({**p, 'kind': kind,
+                               'unsure': p.get('component_type') == 'Contact' and not (kind and takes)})
+        if wanted or wrong:
             out.append({'part': {'pk': c['pk'], 'name': c['name'], 'description': c['description']},
-                        'series': series, 'add': sorted(wanted, key=lambda p: (p.get('component_type', ''), p['name']))})
+                        'series': series, 'takes': takes, 'wrong': [{'pk': p['pk'], 'name': p['name']} for p in wrong], 'add': sorted(wanted, key=lambda p: (p.get('component_type', ''), p['name']))})
     return out
 
 
@@ -68,6 +110,7 @@ def _connectors(config):
     ct = _part_content_type()
     type_name = _role_template(config, 'part.component_type')
     map_name = _role_template(config, 'connector.cavity_map')
+    side_name = _role_template(config, 'connector.side')
     if not type_name or not map_name:
         return []
     connector_pks = set(Parameter.objects.filter(template__name__iexact=type_name, model_type=ct,
@@ -80,8 +123,10 @@ def _connectors(config):
             'part_1_id', 'part_2_id'):
         related.setdefault(a, set()).add(b)
         related.setdefault(b, set()).add(a)
+    sides = dict(Parameter.objects.filter(template__name__iexact=side_name, model_type=ct, model_id__in=list(maps))
+                 .values_list('model_id', 'data')) if side_name else {}
     return [{'pk': p.pk, 'name': p.name, 'description': p.description or '', 'map': maps[p.pk],
-             'related': related.get(p.pk, set())} for p in parts]
+             'side': sides.get(p.pk, ''), 'related': related.get(p.pk, set())} for p in parts]
 
 
 def preview(config):

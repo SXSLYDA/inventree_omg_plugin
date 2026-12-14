@@ -524,8 +524,14 @@ function AutoFill({ context }: { context: InvenTreePluginContext }) {
 
 const RELATE_URL = '/plugin/omg-harness-import/relate-series/';
 
-interface RelatePart { pk: number; name: string; component_type: string; }
-interface RelateItem { part: { pk: number; name: string; description: string }; series: string[]; add: RelatePart[]; }
+interface RelatePart { pk: number; name: string; component_type: string; kind: string; unsure: boolean; }
+interface RelateItem {
+    part: { pk: number; name: string; description: string };
+    series: string[];
+    takes: string;
+    add: RelatePart[];
+    wrong: { pk: number; name: string }[];
+}
 interface RelatePreview { items: RelateItem[]; connectors_checked: number; skipped: string[]; }
 
 // key of one connector - part pair
@@ -546,7 +552,8 @@ function RelateBySeries({ context }: { context: InvenTreePluginContext }) {
             const response = await context.api.get(RELATE_URL, { timeout: READ_TIMEOUT_MS });
             if (response.data.error) throw new Error(response.data.error);
             setPreview(response.data);
-            setPicked(new Set((response.data.items || []).flatMap((i: RelateItem) => i.add.map((p) => pairKey(i.part.pk, p.pk)))));
+            // contacts whose pin / socket can't be told start unticked - a person decides
+            setPicked(new Set((response.data.items || []).flatMap((i: RelateItem) => i.add.filter((p) => !p.unsure).map((p) => pairKey(i.part.pk, p.pk)))));
         } catch (err) {
             setError(apiError(err, "Couldn't find the parts to relate."));
         } finally {
@@ -583,7 +590,7 @@ function RelateBySeries({ context }: { context: InvenTreePluginContext }) {
             <Stack gap="xs">
                 <Group gap={6} wrap="nowrap">
                     <Text size="sm">Relate each connector to the contacts and blanks of the series in its Cavity Map.</Text>
-                    <Help text={'A connector mapped "1-12: DT-16" is offered every part whose Contact Series is DT-16 that it isn\'t related to yet. Junctions, splice and resistor plugs (DT...-P007, -P021, -PP01, -EP10 ...) are left out. Nothing is un-related - you see everything before it\'s saved.'} />
+                    <Help text={'A connector mapped "1-12: DT-16" is offered every part whose Contact Series is DT-16 that it isn\'t related to yet. Pins and sockets don\'t swap: P housings (DT04, HDP24...P) and Receptacles get pins (0460, 1060), S housings (DT06, ...S) and Plugs get sockets (0462, 1062). A contact or connector whose pin / socket can\'t be told is offered unticked. Junctions, splice and resistor plugs (DT...-P007, -P021, -PP01, -EP10 ...) are left out. Nothing is un-related - you see everything before it\'s saved.'} />
                 </Group>
                 {error && <Alert color="red">{error}</Alert>}
                 <Group><Button size="xs" onClick={load} loading={loading}>Find parts to relate</Button></Group>
@@ -623,7 +630,10 @@ function RelateBySeries({ context }: { context: InvenTreePluginContext }) {
                                     </Table.Td>
                                     <Table.Td w="30%">
                                         <PartLink context={context} pk={i.part.pk} name={i.part.name} />
-                                        <Text size="xs" c="dimmed">{i.series.join(', ')}</Text>
+                                        <Text size="xs" c="dimmed">{i.series.join(', ')}{i.takes && ` - takes ${i.takes}s`}</Text>
+                                        {i.wrong.length > 0 && (
+                                            <Text size="xs" c="orange">Related the wrong way round: {i.wrong.map((w) => w.name).join(', ')} - remove in its Cavities tab</Text>
+                                        )}
                                     </Table.Td>
                                     <Table.Td>
                                         <Group gap="md">
@@ -631,7 +641,10 @@ function RelateBySeries({ context }: { context: InvenTreePluginContext }) {
                                                 const k = pairKey(i.part.pk, p.pk);
                                                 return (
                                                     <Checkbox key={k} size="xs" checked={picked.has(k)} onChange={() => toggle([k], !picked.has(k))}
-                                                        label={`${p.name}${p.component_type ? ` (${p.component_type})` : ''}`} />
+                                                        label={<>
+                                                            {p.name} ({[p.component_type, p.kind].filter(Boolean).join(', ')})
+                                                            {p.unsure && <Badge ml={4} size="xs" color="orange" variant="light">pin or socket?</Badge>}
+                                                        </>} />
                                                 );
                                             })}
                                         </Group>
