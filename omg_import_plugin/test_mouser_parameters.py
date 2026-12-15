@@ -148,3 +148,24 @@ class DiodeTests(unittest.TestCase):
         splice = {'description': 'Splice plug, DT, 12 way, receptacle', 'attributes': {'Series': 'DT'}}
         self.assertEqual(omg_values(splice, 'Splice Plug').get('connector.side'), 'Receptacle')
         self.assertEqual(guess_component_type({'description': 'Rectifier Diode 1A 1000V'}), 'Diode')
+
+
+class KeyTests(unittest.TestCase):
+    """Key / Variant from a part number - OMG's connector_keys.from_part_number, the same rules."""
+
+    def test_keys(self):
+        from .mouser_parameters import key_from_part_number as k
+        self.assertEqual(k('DT06-08SA'), {'connector.key': 'A'})
+        self.assertEqual(k('DTM04-12PB'), {'connector.key': 'B'})
+        self.assertEqual(k('DRC26-50S02'), {'connector.key': '02'})
+        self.assertEqual(k('HDP26-24-23SN'), {})              # N is a seal size, not a key
+        self.assertEqual(k('DT06-2S'), {})
+        self.assertEqual(k('W2PB'), {'connector.key': 'B'})
+        self.assertEqual(k('W2SD-P012'), {'connector.key': 'D', 'connector.variant': 'Enhanced seal'})
+        self.assertEqual(k('W3S-1939'), {'connector.key': 'J1939'})
+        self.assertEqual(k('W2S'), {})
+
+    def test_mouser_import_gets_them(self):
+        values = omg_values({'mpn': 'W2PB', 'description': 'Lock, DT, 2 way recept., B key', 'attributes': {}}, 'Lock')
+        self.assertEqual(values['connector.key'], 'B')
+        self.assertNotIn('connector.key', omg_values({'mpn': 'W2PB', 'description': 'x', 'attributes': {}}, 'Seal'))

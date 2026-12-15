@@ -32,7 +32,7 @@ lists have values - each value matched to its list's spelling.
 import re
 
 from .gauge_autofill import awg_for_mm2, mm2_for_awg, normalise_awg
-from .mouser_parameters import DEUTSCH_HOUSING_PN, omg_values
+from .mouser_parameters import DEUTSCH_HOUSING_PN, key_from_part_number, omg_values
 from .part_setup import _set_parameter, _template
 from .selection_lists import lists_for_roles, role_list
 from .selection_match import join_items, split_items, suggest
@@ -357,6 +357,8 @@ def _proposals(part, config, lists, current):
         if cavity_map:
             values['connector.cavity_map'] = cavity_map
             values['connector.contact_count'] = str(count)
+    for role, value in key_from_part_number(part.name).items():      # Key / Variant from the part number
+        values.setdefault(role, value)
     if ctype == 'Contact' and not values.get('part.contact_series'):
         values['part.contact_series'] = deutsch_contact_series(part.name)
     if ctype == 'Contact':

@@ -382,8 +382,8 @@ function resistorProblems(rows: ResRow[]): string[][] {
     });
 }
 
-function ResistorsCard({ values, setValues, disabled, onProblems }: {
-    values: Record<string, string>; disabled: boolean; onProblems: (n: number) => void;
+function ResistorsCard({ values, setValues, disabled, onProblems, inJunction = false }: {
+    values: Record<string, string>; disabled: boolean; onProblems: (n: number) => void; inJunction?: boolean;
     setValues: (f: (old: Record<string, string>) => Record<string, string>) => void;
 }) {
     const pins = values[RES_PINS] || '';
@@ -409,7 +409,9 @@ function ResistorsCard({ values, setValues, disabled, onProblems }: {
     return (
         <Card withBorder radius="md" padding="sm">
             <Group justify="space-between" mb={4}>
-                <Text size="sm" fw={500}>Resistors<Help text="Each resistor in the plug: the two pins it's across and its resistance. Resistors may share a pin. Leave the pins blank for a resistor on its own (in a junction)." /></Text>
+                <Text size="sm" fw={500}>{inJunction ? 'Resistors inside' : 'Resistors'}<Help text={inJunction
+                    ? "Each resistor moulded inside the junction: the two port pins it's across (A1 = port A pin 1) and its resistance. Leave it blank if there's none."
+                    : "Each resistor in the plug: the two pins it's across and its resistance. Resistors may share a pin. Leave the pins blank for a resistor on its own (in a junction)."} /></Text>
                 <Button size="compact-xs" variant="light" leftSection={<IconPlus size={14} />} disabled={disabled}
                     onClick={() => change([...rows, resRow()])}>Add a resistor</Button>
             </Group>
@@ -419,10 +421,10 @@ function ResistorsCard({ values, setValues, disabled, onProblems }: {
                     return (
                     <Box key={r.id}>
                         <Group gap="xs" wrap="nowrap" align="flex-end">
-                            <TextInput size="xs" w={80} label={i === 0 ? 'Pin' : undefined} placeholder="1" value={r.a} disabled={disabled}
+                            <TextInput size="xs" w={80} label={i === 0 ? 'Pin' : undefined} placeholder={inJunction ? 'A1' : '1'} value={r.a} disabled={disabled}
                                 onChange={(e) => set(i, { a: e.currentTarget.value })} aria-label={`Resistor ${i + 1} first pin`} />
                             <Text size="xs" c="dimmed" pb={6}>to</Text>
-                            <TextInput size="xs" w={80} label={i === 0 ? 'Pin' : undefined} placeholder="2" value={r.b} disabled={disabled}
+                            <TextInput size="xs" w={80} label={i === 0 ? 'Pin' : undefined} placeholder={inJunction ? 'B1' : '2'} value={r.b} disabled={disabled}
                                 onChange={(e) => set(i, { b: e.currentTarget.value })} aria-label={`Resistor ${i + 1} second pin`} />
                             <TextInput size="xs" w={150} label={i === 0 ? 'Resistance' : undefined} placeholder="120, 4.7k" value={r.ohms}
                                 disabled={disabled} onChange={(e) => set(i, { ohms: e.currentTarget.value })}
@@ -439,8 +441,212 @@ function ResistorsCard({ values, setValues, disabled, onProblems }: {
                     );
                 })}
             </Stack>
-            <Text size="xs" c="dimmed" mt={6}>Saved as Resistor Pins: {saved.pins || '(none - a resistor on its own)'}
+            <Text size="xs" c="dimmed" mt={6}>Saved as Resistor Pins: {saved.pins || (inJunction ? '(none)' : '(none - a resistor on its own)')}
                 {saved.value ? ` · Resistance ${saved.value} Ω` : ''}</Text>
+        </Card>
+    );
+}
+
+// ===== A junction's Ports and Inside connections (OMG's components/junctions.py) =====
+// Ports: one row per end - name, series, side, ways, key - saved as "A: DT Receptacle 3; B: DT Plug 3 Key B".
+// Inside: a tick grid, one row per pin number and a column per port - a row's ticks are joined inside (pin n of each
+// ticked port). All ticked = "Same pin on every port". Joins between different pin numbers go in "Other joins" as
+// "(A1, B2)". OMG reads both to follow circuits through the junction and check what plugs into each port.
+const J_PORTS = 'junction.ports';
+const J_LINKS = 'junction.links';
+const J_DIODES = 'diode.pins';
+interface JDiode { id: number; a: string; b: string }
+let jDiodeId = 0;
+const jDiode = (a = '', b = ''): JDiode => ({ id: ++jDiodeId, a, b });
+const readDiodes = (text: string): JDiode[] => (text || '').split(/[;\n]+/).map((e) => e.replace(/[()]/g, '').trim()).filter(Boolean)
+    .map((e) => { const [a = '', b = ''] = e.split('>').map((t) => t.trim()); return jDiode(a, b); });
+const writeDiodes = (rows: JDiode[]) => rows.filter((d) => d.a.trim() && d.b.trim()).map((d) => `${d.a.trim()} > ${d.b.trim()}`).join('; ');
+interface JPort { id: number; name: string; series: string; side: string; ways: string; key: string }
+let jPortId = 0;
+const jPort = (p: Partial<JPort> = {}): JPort => ({ id: ++jPortId, name: '', series: '', side: '', ways: '', key: '', ...p });
+const SAME = /^\s*(same\s*pin(\s*on\s*every\s*port)?|straight(\s*through)?|all)\s*$/i;
+
+function readPorts(text: string): JPort[] {
+    const rows = (text || '').split(/[;\n]+/).map((e) => e.trim()).filter(Boolean).map((e) => {
+        const [name, ...rest] = e.split(':');
+        let spec = rest.join(':');
+        const take = (re: RegExp) => { const m = spec.match(re); if (m) spec = spec.replace(m[0], ' '); return m; };
+        const key = take(/\bkey\s+(\S+)/i);
+        const side = take(/\b(plug|receptacle|recept\.?)\b/i);
+        const ways = take(/\b(\d{1,3})\s*(way|ways|pin|pins|pos)?\b/i);
+        return jPort({ name: name.trim(), series: spec.replace(/,/g, ' ').replace(/\s+/g, ' ').trim(), ways: ways ? ways[1] : '',
+            side: side ? (side[1].toLowerCase() === 'plug' ? 'Plug' : 'Receptacle') : '', key: key ? key[1].toUpperCase() : '' });
+    });
+    return rows.length ? rows : [jPort({ name: 'A' }), jPort({ name: 'B' }), jPort({ name: 'C' })];
+}
+const writePorts = (rows: JPort[]) => rows.filter((r) => r.name.trim()).map((r) =>
+    `${r.name.trim()}: ${[r.series.trim(), r.side, r.ways.trim(), r.key.trim() ? `Key ${r.key.trim().toUpperCase()}` : ''].filter(Boolean).join(' ')}`).join('; ');
+
+// the grid: {pin: Set(port names)} from the saved text; groups that aren't "pin n across ports" kept as other joins
+function readLinks(text: string, ports: JPort[]): { grid: Record<string, string[]>; other: string } {
+    const names = ports.map((p) => p.name.trim()).filter(Boolean);
+    const maxPins = Math.max(0, ...ports.map((p) => parseInt(p.ways, 10) || 0));
+    const grid: Record<string, string[]> = {};
+    if (SAME.test(text || '')) {
+        for (let n = 1; n <= maxPins; n++) grid[n] = [...names];
+        return { grid, other: '' };
+    }
+    const other: string[] = [];
+    for (const m of (text || '').matchAll(/\(([^)]*)\)/g)) {
+        const tokens = m[1].split(',').map((t) => t.trim()).filter(Boolean);
+        const pins: { port: string; pin: string }[] = [];
+        for (const t of tokens) {
+            const name = [...names].sort((a, b) => b.length - a.length).find((n) => t.toUpperCase().startsWith(n.toUpperCase()));
+            if (name) pins.push({ port: name, pin: t.slice(name.length).replace(/^[-.]/, '') });
+        }
+        const same = pins.length === tokens.length && pins.length > 1 && new Set(pins.map((p) => p.pin)).size === 1;
+        if (same && !grid[pins[0].pin]) grid[pins[0].pin] = pins.map((p) => p.port);
+        else other.push(`(${m[1].trim()})`);
+    }
+    return { grid, other: other.join(' ') };
+}
+function writeLinks(grid: Record<string, string[]>, other: string, ports: JPort[]): string {
+    const names = ports.map((p) => p.name.trim()).filter(Boolean);
+    const maxPins = Math.min(...ports.map((p) => parseInt(p.ways, 10) || 0));
+    const rows = Object.entries(grid).filter(([, on]) => on.length > 1).sort((a, b) => Number(a[0]) - Number(b[0]));
+    const everyPin = maxPins > 0 && rows.length === maxPins && rows.every(([pin, on]) => Number(pin) <= maxPins && on.length === names.length);
+    if (everyPin && !other.trim()) return 'Same pin on every port';
+    return [...rows.map(([pin, on]) => `(${names.filter((n) => on.includes(n)).map((n) => `${n}${pin}`).join(', ')})`), other.trim()]
+        .filter(Boolean).join(' ');
+}
+
+function JunctionCard({ values, setValues, disabled, onProblems }: {
+    values: Record<string, string>; disabled: boolean; onProblems: (n: number) => void;
+    setValues: (f: (old: Record<string, string>) => Record<string, string>) => void;
+}) {
+    const portsText = values[J_PORTS] || '';
+    const linksText = values[J_LINKS] || '';
+    const diodesText = values[J_DIODES] || '';
+    const [diodes, setDiodes] = useState<JDiode[]>(() => readDiodes(diodesText));
+    // biome-ignore lint/correctness/useExhaustiveDependencies: read again only when the saved value changes underneath
+    useEffect(() => { if (writeDiodes(diodes) !== diodesText) setDiodes(readDiodes(diodesText)); }, [diodesText]);
+    const changeDiodes = (next: JDiode[]) => {
+        setDiodes(next);
+        setValues((old) => ({ ...old, [J_DIODES]: writeDiodes(next) }));
+    };
+    const [ports, setPorts] = useState<JPort[]>(() => readPorts(portsText));
+    const [{ grid, other }, setLinks] = useState(() => readLinks(linksText, readPorts(portsText)));
+    // biome-ignore lint/correctness/useExhaustiveDependencies: read again only when the saved values change underneath
+    useEffect(() => {
+        if (writePorts(ports) !== portsText) setPorts(readPorts(portsText));
+        if (writeLinks(grid, other, ports) !== linksText) setLinks(readLinks(linksText, readPorts(portsText)));
+    }, [portsText, linksText]);
+    const names = ports.map((p) => p.name.trim());
+    const problems = ports.map((p, i) => {
+        const need = [!p.name.trim() ? 'a name'
+            : names.filter((n) => n.toUpperCase() === p.name.trim().toUpperCase()).length > 1 ? 'its own name' : '',
+            !p.series.trim() ? 'its series' : '', !/^\d+$/.test(p.ways.trim()) ? 'its ways' : ''].filter(Boolean);
+        return need.length ? `Port ${p.name || i + 1} needs ${need.join(', ')}` : '';
+    });
+    const isPin = (t: string) => names.some((n) => n && t.trim().toUpperCase().startsWith(n.toUpperCase()) && t.trim().length > n.length);
+    const diodeProblems = diodes.map((d, i) => ((d.a.trim() || d.b.trim()) && !(isPin(d.a) && isPin(d.b))
+        ? `Diode ${i + 1}: give both ends as a port pin, e.g. A3 > B3` : ''));
+    const count = problems.filter(Boolean).length + diodeProblems.filter(Boolean).length;
+    useEffect(() => { onProblems(count); }, [count, onProblems]);
+    useEffect(() => () => onProblems(0), [onProblems]);
+    const save = (nextPorts: JPort[], nextGrid: Record<string, string[]>, nextOther: string) => {
+        setPorts(nextPorts);
+        setLinks({ grid: nextGrid, other: nextOther });
+        setValues((old) => ({ ...old, [J_PORTS]: writePorts(nextPorts), [J_LINKS]: writeLinks(nextGrid, nextOther, nextPorts) }));
+    };
+    const setPort = (i: number, patch: Partial<JPort>) => {
+        const next = ports.map((p, j) => (j === i ? { ...p, ...patch } : p));
+        const was = ports[i].name.trim(), now = (patch.name ?? was).trim();
+        const nextGrid = Object.fromEntries(Object.entries(grid).map(([pin, on]) => [pin, on.map((n) => (n === was ? now : n))]));
+        save(next, nextGrid, other);
+    };
+    const maxPins = Math.max(0, ...ports.map((p) => parseInt(p.ways, 10) || 0));
+    const toggle = (pin: number, name: string) => {
+        const on = grid[pin] || [];
+        save(ports, { ...grid, [pin]: on.includes(name) ? on.filter((n) => n !== name) : [...on, name] }, other);
+    };
+    const everyPin = () => save(ports, Object.fromEntries(Array.from({ length: Math.min(...ports.map((p) => parseInt(p.ways, 10) || 0)) },
+        (_x, k) => [String(k + 1), names.filter(Boolean)])), other);
+    const links = writeLinks(grid, other, ports);
+    return (
+        <Card withBorder radius="md" padding="sm">
+            <Group justify="space-between" mb={4}>
+                <Text size="sm" fw={500}>Ports<Help text="One row per end of the junction - what plugs into it (or is moulded on) must be the other half: the same series and ways, the other side, and the same key." /></Text>
+                <Button size="compact-xs" variant="light" leftSection={<IconPlus size={14} />} disabled={disabled}
+                    onClick={() => save([...ports, jPort({ name: String.fromCharCode(65 + ports.length), series: ports[0]?.series || '', ways: ports[0]?.ways || '' })], grid, other)}>Add a port</Button>
+            </Group>
+            <Stack gap={6}>
+                {ports.map((p, i) => (
+                    <Group key={p.id} gap="xs" wrap="nowrap" align="flex-end">
+                        <TextInput size="xs" w={56} label={i === 0 ? 'Port' : undefined} value={p.name} disabled={disabled}
+                            onChange={(e) => setPort(i, { name: e.currentTarget.value })} aria-label={`Port ${i + 1} name`} />
+                        <TextInput size="xs" w={110} label={i === 0 ? 'Series' : undefined} placeholder="DT" value={p.series} disabled={disabled}
+                            onChange={(e) => setPort(i, { series: e.currentTarget.value })} aria-label={`Port ${i + 1} series`} />
+                        <Select size="xs" w={130} label={i === 0 ? 'Side' : undefined} data={['Plug', 'Receptacle']} value={p.side || null}
+                            disabled={disabled} onChange={(v) => setPort(i, { side: v || '' })} aria-label={`Port ${i + 1} side`} clearable />
+                        <TextInput size="xs" w={64} label={i === 0 ? 'Ways' : undefined} placeholder="3" value={p.ways} disabled={disabled}
+                            onChange={(e) => setPort(i, { ways: e.currentTarget.value })} aria-label={`Port ${i + 1} ways`} />
+                        <TextInput size="xs" w={64} label={i === 0 ? 'Key' : undefined} placeholder="none" value={p.key} disabled={disabled}
+                            onChange={(e) => setPort(i, { key: e.currentTarget.value })} aria-label={`Port ${i + 1} key`} />
+                        {ports.length > 2 && (
+                            <ActionIcon variant="subtle" color="red" mb={2} disabled={disabled} aria-label={`Remove port ${p.name || i + 1}`}
+                                onClick={() => save(ports.filter((_x, j) => j !== i), Object.fromEntries(Object.entries(grid).map(([pin, on]) => [pin, on.filter((n) => n !== p.name.trim())])), other)}>
+                                <IconTrash size={16} /></ActionIcon>
+                        )}
+                    </Group>
+                ))}
+                {problems.filter(Boolean).map((t) => <Text key={t} size="xs" c="red">{t}</Text>)}
+            </Stack>
+            <Divider my="sm" />
+            <Group justify="space-between" mb={4}>
+                <Text size="sm" fw={500}>Inside connections<Help text="Tick the ports whose pin is joined inside - each row is one circuit through the junction. Joins between different pin numbers (A1 to B2) go in Other joins." /></Text>
+                <Button size="compact-xs" variant="light" disabled={disabled || !maxPins} onClick={everyPin}>Join the same pin on every port</Button>
+            </Group>
+            {maxPins > 0 ? (
+                <Box style={{ overflowX: 'auto' }}>
+                    <table style={{ borderCollapse: 'collapse', fontSize: 12 }}>
+                        <thead><tr><th style={{ padding: '2px 8px', textAlign: 'left' }}>Pin</th>
+                            {ports.map((p) => <th key={p.id} style={{ padding: '2px 8px' }}>{p.name || '?'}</th>)}</tr></thead>
+                        <tbody>{Array.from({ length: maxPins }, (_x, k) => k + 1).map((pin) => (
+                            <tr key={pin}><td style={{ padding: '2px 8px' }}>{pin}</td>
+                                {ports.map((p) => (
+                                    <td key={p.id} style={{ padding: '2px 8px', textAlign: 'center' }}>
+                                        <Checkbox size="xs" disabled={disabled || !p.name.trim() || pin > (parseInt(p.ways, 10) || 0)}
+                                            checked={(grid[pin] || []).includes(p.name.trim())} onChange={() => toggle(pin, p.name.trim())}
+                                            aria-label={`${p.name}${pin} joined`} />
+                                    </td>
+                                ))}</tr>
+                        ))}</tbody>
+                    </table>
+                </Box>
+            ) : <Text size="xs" c="dimmed">Give the ports their ways first.</Text>}
+            <TextInput size="xs" mt="xs" label="Other joins" placeholder="(A1, B2)" value={other} disabled={disabled}
+                onChange={(e) => save(ports, grid, e.currentTarget.value)} />
+            <Divider my="sm" />
+            <Group justify="space-between" mb={4}>
+                <Text size="sm" fw={500}>Diodes inside<Help text="A diode moulded inside the junction: its anode pin, then its cathode pin (the way current flows) - A3 > B3. Most junctions have none." /></Text>
+                <Button size="compact-xs" variant="light" leftSection={<IconPlus size={14} />} disabled={disabled}
+                    onClick={() => changeDiodes([...diodes, jDiode()])}>Add a diode</Button>
+            </Group>
+            <Stack gap={6}>
+                {diodes.map((d, i) => (
+                    <Group key={d.id} gap="xs" wrap="nowrap" align="flex-end">
+                        <TextInput size="xs" w={80} label={i === 0 ? 'Anode' : undefined} placeholder="A3" value={d.a} disabled={disabled}
+                            onChange={(e) => { const v = e.currentTarget.value; changeDiodes(diodes.map((x, j) => (j === i ? { ...x, a: v } : x))); }}
+                            aria-label={`Diode ${i + 1} anode`} />
+                        <Text size="xs" c="dimmed" pb={6}>&gt;</Text>
+                        <TextInput size="xs" w={80} label={i === 0 ? 'Cathode' : undefined} placeholder="B3" value={d.b} disabled={disabled}
+                            onChange={(e) => { const v = e.currentTarget.value; changeDiodes(diodes.map((x, j) => (j === i ? { ...x, b: v } : x))); }}
+                            aria-label={`Diode ${i + 1} cathode`} />
+                        <ActionIcon variant="subtle" color="red" mb={2} disabled={disabled} aria-label={`Remove diode ${i + 1}`}
+                            onClick={() => changeDiodes(diodes.filter((_x, j) => j !== i))}><IconTrash size={16} /></ActionIcon>
+                    </Group>
+                ))}
+                {!diodes.length && <Text size="xs" c="dimmed">None</Text>}
+                {diodeProblems.filter(Boolean).map((t) => <Text key={t} size="xs" c="red">{t}</Text>)}
+            </Stack>
+            <Text size="xs" c="dimmed" mt={6}>Saved as Ports: {writePorts(ports) || '-'} · Inside: {links || 'none yet'}
+                {writeDiodes(diodes) ? ` · Diodes: ${writeDiodes(diodes)}` : ''}</Text>
         </Card>
     );
 }
@@ -464,6 +670,7 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
     const cavityMap = values['connector.cavity_map'] || '';
     const locked = state.design?.roles || [];
     const resistors = [...profile.required, ...profile.optional].includes(RES_PINS);
+    const junction = [...profile.required, ...profile.optional].includes(J_PORTS);
 
     const fieldInput = (role: string, title?: string) => {
         const field = state.fields[role];
@@ -512,7 +719,7 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
         return <TextInput key={role} {...common} value={value} onChange={(e) => set(e.currentTarget.value)} />;
     };
 
-    const ownCard = (r: string) => resistors && (r === RES_PINS || r === RES_VALUE);
+    const ownCard = (r: string) => (resistors && (r === RES_PINS || r === RES_VALUE)) || (junction && (r === J_PORTS || r === J_LINKS || r === J_DIODES));
     const required = profile.required.filter((r) => !(connector && ON_TABS.includes(r)) && !ownCard(r));
     const optional = profile.optional.filter((r) => !(connector && (ON_TABS.includes(r) || r === BACKSHELL || r in BACKSHELL_EXITS))
         && !ownCard(r));
@@ -548,8 +755,12 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
                     </Card>
                 </SimpleGrid>
             )}
+            {junction && (
+                <JunctionCard values={values} setValues={setValues} onProblems={onProblems}
+                    disabled={!state.can_edit || !state.fields[J_PORTS]?.exists || !state.fields[J_LINKS]?.exists} />
+            )}
             {resistors && (
-                <ResistorsCard values={values} setValues={setValues} onProblems={onProblems}
+                <ResistorsCard values={values} setValues={setValues} onProblems={onProblems} inJunction={junction}
                     disabled={!state.can_edit || !state.fields[RES_PINS]?.exists || !state.fields[RES_VALUE]?.exists} />
             )}
             {optional.length > 0 && (

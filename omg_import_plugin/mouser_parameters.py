@@ -240,7 +240,43 @@ def omg_values(data, component_type):
     elif component_type:      # an accessory kind (Lock, Boot, Cap...)
         values['connector.series'] = _series(data)
         values['connector.side'] = _side(data)
+    if component_type and component_type not in ('Wire', 'Multicore', 'Contact', 'Terminal', 'Ferrule', 'Seal', 'Blank'):
+        values.update(key_from_part_number(data.get('mpn')))     # Key / Variant (kept only where the type has them)
     return {role: value for role, value in values.items() if str(value or '').strip()}
+
+
+# Keys (OMG's components/connector_keys.py - the same rules): a Deutsch housing's key is the letter (or two digits) after
+# its P / S - DT06-08SA is A, DRC26-50S02 is 02 - but not HD30 / HDP20's N / T / E (seal sizes). A DT wedgelock carries
+# the key for the 2 / 4 way housings: W2PB is B, W3S-1939 is J1939; -P012 = Enhanced seal, -SDT-12V / 24V = LED.
+_KEYED_HOUSING = [
+    re.compile(r'^(?:DTM|DTP|DT)0[46]-0?\d{1,2}[PS]([A-D])(?![A-Z])', re.I),
+    re.compile(r'^DRC\d{2}-\d{2}[PS](\d{2}|[A-D])(?![A-Z0-9])', re.I),
+    re.compile(r'^DRB\d{2}-\d+[PS]([A-D])', re.I),
+]
+_WEDGELOCK = re.compile(r'^WM?-?(\d{1,2})([PS])([A-D])?(?=$|-)', re.I)
+_LOCK_VARIANTS = [(re.compile(r'-P012\b', re.I), 'Enhanced seal'), (re.compile(r'-SDT-12V\b', re.I), 'LED 12V'),
+                  (re.compile(r'-SDT-24V\b', re.I), 'LED 24V')]
+
+
+def key_from_part_number(name):
+    """{'connector.key', 'connector.variant'} that a Deutsch housing's or wedgelock's part number says (only those)."""
+    text = str(name or '').strip()
+    out = {}
+    for regex in _KEYED_HOUSING:
+        m = regex.match(text)
+        if m:
+            out['connector.key'] = m.group(1).upper()
+            break
+    m = _WEDGELOCK.match(text)
+    if m:
+        if m.group(3):
+            out['connector.key'] = m.group(3).upper()
+        elif re.search(r'-1939\b', text):
+            out['connector.key'] = 'J1939'
+        for regex, variant in _LOCK_VARIANTS:
+            if regex.search(text):
+                out['connector.variant'] = variant
+    return out
 
 
 def _to_list(value, values, per_item):
