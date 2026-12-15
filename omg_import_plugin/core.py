@@ -333,14 +333,20 @@ class OmgHarnessImportPlugin(AppMixin, UrlsMixin, SettingsMixin, UserInterfaceMi
         # straight away. An assembly gets it too - one built in InvenTree (a splice plug, a resistor plug: one of the
         # accessory types or InvenTree Only) and a plug designed in OMG (the fields its design sets are locked there,
         # with a link to its Plug Designer page) - but not an OMG harness.
+        # A loop / splice plug designed in OMG is both: a part harnesses fit (OMG Setup, its design's fields locked)
+        # and a small harness of its own whose BOM is synced from OMG (the sync panel) - whatever its marker says.
         is_omg_harness = (get_part_parameter_str(part, HARNESS_MARKER_PARAM) or "").strip().lower() == "true"
-        setup = not is_omg_harness
         component_type = ""
-        if part.assembly and not is_omg_harness:
+        designed_plug = False
+        if part.assembly:
             from .part_setup import _role_template, omg_part_config
             config, _error = omg_part_config(self)
-            type_name = _role_template(config or {}, "part.component_type")
-            component_type = (get_part_parameter_str(part, type_name) if type_name else "") or ""
+            designed_plug = str(part.pk) in ((config or {}).get("omg_assembly_pages") or {})
+            if not is_omg_harness:
+                type_name = _role_template(config or {}, "part.component_type")
+                component_type = (get_part_parameter_str(part, type_name) if type_name else "") or ""
+        from .panel_rules import part_panels
+        setup, sync = part_panels(part.assembly, is_omg_harness, component_type, designed_plug)
         if setup:
             panels.append({
                 "key": "omg-part-setup",
@@ -359,7 +365,7 @@ class OmgHarnessImportPlugin(AppMixin, UrlsMixin, SettingsMixin, UserInterfaceMi
         # continuous flow on the same part page instead of two things
         # to separately discover.
         # (not one already set up as a part - a splice plug or resistor plug built in InvenTree isn't a harness)
-        if part.assembly and not component_type:
+        if sync:
             panels.append({
                 "key": "omg-harness-sync",
                 "title": "OMG Harness" if is_omg_harness else "Link to OMG",

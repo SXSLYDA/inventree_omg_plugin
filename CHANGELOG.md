@@ -6,6 +6,10 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
+## 0.6.29 — 2026-12-15
+
+- **Loop and splice plugs designed in OMG get the sync panel back**: since an assembly with a Component Type stopped getting "Link to OMG" (so a splice or resistor plug built in InvenTree isn't treated as a harness), a plug designed on OMG's Plug Designer - which has a Component Type from its design - had no way to link or sync its BOM. A plug OMG lists as its own design (`omg_assembly_pages`) now gets the sync panel ("Link to OMG", then "OMG Harness") and keeps OMG Setup after it's linked. The rule is in `panel_rules.py`, tests in `test_panel_rules.py`. A plug designed in the last few minutes shows it once the plugin re-reads OMG's part config.
+
 ## 0.6.28 — 2026-12-15
 
 - **Fields the Component Type doesn't use are taken off on save** (OMG Setup > Details): changing a Contact to a Connector left its Contact Series (and gauges) on the part, so OMG still read it - HDP26-24-47PE kept "DT-16" and was offered as a DT-16 contact on every DT-16 connector. Any field with a value that the chosen type doesn't use (by OMG's profile for that type) is now listed - "Saving removes what a Connector doesn't use: Contact Series (DT-16) ..." - and removed when you Save. Shows on parts already like this too, so opening one and saving cleans it. Fields locked by an OMG plug design are never touched. Panel change - build without `-SkipBuild`.
