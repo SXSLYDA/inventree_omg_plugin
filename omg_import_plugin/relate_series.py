@@ -22,6 +22,8 @@ from .bulk_fill import deutsch_special
 
 SOLDER = 'solder'
 PIN, SOCKET = 'pin', 'socket'
+# what goes in a cavity - a connector or anything else with a Contact Series set is never offered
+CAVITY_TYPES = {'contact', 'blank', 'seal'}
 
 # Deutsch contacts: 0460 / 1060 = pin, 0462 / 1062 = socket
 _DEUTSCH_CONTACT_KIND = re.compile(r'^(?:04|10)6([02])-')
@@ -84,6 +86,8 @@ def plan(connectors, by_key, keys):
                 if p['pk'] == c['pk'] or p['pk'] in seen:
                     continue
                 seen.add(p['pk'])
+                if str(p.get('component_type') or '').lower() not in CAVITY_TYPES:
+                    continue                    # e.g. a connector with a Contact Series on it by mistake
                 kind = contact_kind(p['name'], p.get('description', '')) if p.get('component_type') == 'Contact' else ''
                 if kind and takes and kind != takes:
                     if p['pk'] in c['related']:

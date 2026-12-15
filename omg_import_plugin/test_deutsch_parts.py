@@ -84,7 +84,8 @@ class RelateBySeriesTests(unittest.TestCase):
         socket = {'pk': 21, 'name': '0462-201-16141', 'component_type': 'Contact'}
         odd = {'pk': 22, 'name': 'X-16', 'description': 'Contact, size 16', 'component_type': 'Contact'}
         blank = {'pk': 23, 'name': '0413-217-1605', 'component_type': 'Blank'}
-        by_key, keys = {'dt16': [pin, socket, odd, blank]}, {'DT-16': 'dt16'}
+        stray = {'pk': 24, 'name': 'HDP26-24-47PE', 'component_type': 'Connector'}   # Contact Series set by mistake
+        by_key, keys = {'dt16': [pin, socket, odd, blank, stray]}, {'DT-16': 'dt16'}
         conns = [{'pk': 1, 'name': 'DT04-2P', 'description': '', 'map': '1-2: DT-16', 'related': set()},
                  {'pk': 2, 'name': 'DT06-2S', 'description': '', 'map': '1-2: DT-16', 'related': set()},
                  {'pk': 3, 'name': 'ABC-2', 'description': '', 'map': '1-2: DT-16', 'related': set(), 'side': ''}]

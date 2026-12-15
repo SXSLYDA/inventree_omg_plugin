@@ -1139,16 +1139,27 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
     const own = profile?.own_pins ?? [];
     const ownOn = ownPins ?? (own.some((r) => !!values[r]) || /solder/i.test(values['connector.cavity_map'] || ''));
 
-    // what's changed on Details (type, fields, the own-pins switch clearing values)
+    // fields with a value that this type doesn't use - left from an earlier type (a Contact Series kept when a
+    // Contact became a Connector). Saving takes them off, so OMG never reads them as this part's.
+    const unused = useMemo(() => {
+        if (!state || !state.fields || !profile) return [] as string[];
+        const uses = new Set(['part.component_type', ...profile.required, ...profile.optional, ...(profile.own_pins ?? [])]);
+        const locked = new Set(state.design?.roles ?? []);
+        return Object.entries(state.fields)
+            .filter(([role, field]) => !uses.has(role) && !locked.has(role) && field.exists && (field.value ?? '') !== '')
+            .map(([role]) => role);
+    }, [state, profile]);
+
+    // what's changed on Details (type, fields, the own-pins switch clearing values, unused fields to remove)
     const detailChanges = useMemo(() => {
         if (!state || !state.fields) return 0;     // OMG couldn't be read: only {error} - shown below
-        let n = componentType && componentType !== (state.profile || state.component_type) ? 1 : 0;
+        let n = (componentType && componentType !== (state.profile || state.component_type) ? 1 : 0) + unused.length;
         for (const [role, field] of Object.entries(state.fields)) {
             const now = own.includes(role) && !ownOn ? '' : values[role] ?? '';
             if (now !== (field.value ?? '')) n += 1;
         }
         return n;
-    }, [state, componentType, values, own, ownOn]);
+    }, [state, componentType, values, own, ownOn, unused]);
 
     const save = useCallback(async () => {
         if (!state) return;
@@ -1157,6 +1168,7 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
         if (profile) {
             for (const role of [...profile.required, ...profile.optional]) payload[role] = values[role] ?? '';
             for (const role of profile.own_pins ?? []) payload[role] = ownOn ? (values[role] ?? '') : '';   // off: cleared
+            for (const role of unused) payload[role] = '';      // not this type's - taken off
         }
         try {
             apply((await context.api.post(`${PLUGIN}/part-setup/${partId}/`, { component_type: componentType, values: payload }, LONG)).data);
@@ -1168,7 +1180,7 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
         } finally {
             setSaving(false);
         }
-    }, [state, profile, values, componentType, context.api, partId, apply, ownOn]);
+    }, [state, profile, values, componentType, context.api, partId, apply, ownOn, unused]);
 
     const goTab = useCallback((next: string) => setTab(next), []);
     const reloadQuiet = useCallback(() => { load(); setRecheck((n) => n + 1); }, [load]);   // after a Cavities / Accessories save
@@ -1218,6 +1230,11 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
                                 : <Group gap={6}><IconCheck size={15} color="var(--mantine-color-green-6)" />
                                     <Text size="sm" c="green.8">Everything OMG needs is set</Text></Group>}
                         {typeChanged && savedType && <Text size="xs" c="orange.8">Saving changes it from {savedType} to {componentType}.</Text>}
+                        {unused.length > 0 && (
+                            <Text size="xs" c="orange.8">
+                                Saving removes what a {componentType} doesn't use: {unused.map((r) => `${state.fields[r]?.template || r} (${state.fields[r]?.value})`).join(', ')}.
+                            </Text>
+                        )}
                         {state.design
                             ? <Text size="xs" c="dimmed">Designed in OMG - its type, series, side, ways and loops come from its
                                 design: <Anchor size="xs" href={state.design.page} target="_blank">change them on its Plug Designer
