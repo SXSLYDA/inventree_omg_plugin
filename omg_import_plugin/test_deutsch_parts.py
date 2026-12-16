@@ -70,15 +70,12 @@ class RelateBySeriesTests(unittest.TestCase):
         self.assertEqual(contact_kind('12345', 'Socket contact, size 16, gold'), 'socket')
         self.assertEqual(contact_kind('12345', 'Male pin 1.5mm'), 'pin')
         self.assertEqual(contact_kind('12345', 'Contact, size 16'), '')
-        self.assertEqual(connector_takes('DT04-2P'), 'pin')
-        self.assertEqual(connector_takes('DT06-2S'), 'socket')
-        self.assertEqual(connector_takes('DTM06-12SA'), 'socket')
-        self.assertEqual(connector_takes('HDP26-24-23SE'), 'socket')
-        self.assertEqual(connector_takes('HDP24-18-14PE'), 'pin')
-        self.assertEqual(connector_takes('DRC12-40PD'), 'pin')
-        self.assertEqual(connector_takes('1-967616-1', 'Plug'), 'socket')
-        self.assertEqual(connector_takes('1-967616-1', 'Receptacle'), 'pin')
-        self.assertEqual(connector_takes('1-967616-1'), '')
+        # what OMG's library said the part number takes, else the Side
+        self.assertEqual(connector_takes('pin'), 'pin')
+        self.assertEqual(connector_takes('socket', 'Receptacle'), 'socket')
+        self.assertEqual(connector_takes('', 'Plug'), 'socket')
+        self.assertEqual(connector_takes('', 'Receptacle'), 'pin')
+        self.assertEqual(connector_takes(''), '')
 
     def test_pins_and_sockets_dont_swap(self):
         pin = {'pk': 20, 'name': '0460-202-16141', 'component_type': 'Contact'}
@@ -87,8 +84,9 @@ class RelateBySeriesTests(unittest.TestCase):
         blank = {'pk': 23, 'name': '0413-217-1605', 'component_type': 'Blank'}
         stray = {'pk': 24, 'name': 'HDP26-24-47PE', 'component_type': 'Connector'}   # Contact Series set by mistake
         by_key, keys = {'dt16': [pin, socket, odd, blank, stray]}, {'DT-16': 'dt16'}
-        conns = [{'pk': 1, 'name': 'DT04-2P', 'description': '', 'map': '1-2: DT-16', 'related': set()},
-                 {'pk': 2, 'name': 'DT06-2S', 'description': '', 'map': '1-2: DT-16', 'related': set()},
+        conns = [{'pk': 1, 'name': 'DT04-2P', 'description': '', 'map': '1-2: DT-16', 'related': set(), 'takes': 'pin'},
+                 {'pk': 2, 'name': 'DT06-2S', 'description': '', 'map': '1-2: DT-16', 'related': set(),
+                  'takes': 'socket'},
                  {'pk': 3, 'name': 'ABC-2', 'description': '', 'map': '1-2: DT-16', 'related': set(), 'side': ''}]
         out = {o['part']['pk']: {p['pk']: p['unsure'] for p in o['add']} for o in plan(conns, by_key, keys)}
         self.assertEqual(out[1], {20: False, 22: True, 23: False})      # pins only, never the socket
@@ -131,11 +129,11 @@ class MapKindsTests(unittest.TestCase):
     """Relate by series: what a connector takes, per Cavity Map range (Sure Seal: both)."""
 
     def test_map_kinds(self):
-        from .relate_series import map_kinds, plan, takes_by_part_number
-        self.assertEqual([takes_by_part_number(n) for n in ('DT04-4P', 'DT06-2S', 'ABC')], ['pin', 'socket', ''])
-        self.assertEqual(map_kinds('1-2: SS-16 / pins; 3: SS-16 / sockets', 'SURE-3'), {'pin', 'socket'})
-        self.assertEqual(map_kinds('1-4: DT-16 / individual', 'DT04-4P'), {'pin'})
-        self.assertEqual(map_kinds('1-4: DT-16 / sockets', 'DT04-4P'), {'socket'})
+        from .relate_series import map_kinds, plan
+        self.assertEqual(map_kinds('1-2: SS-16 / pins; 3: SS-16 / sockets'), {'pin', 'socket'})
+        self.assertEqual(map_kinds('1-4: DT-16 / individual', 'pin'), {'pin'})     # OMG's library: DT04-4P pins
+        self.assertEqual(map_kinds('1-4: DT-16 / sockets', 'pin'), {'socket'})    # the map says, it wins
+        self.assertEqual(map_kinds('1-4: DT-16', '', 'Plug'), {'socket'})
         connectors = [{'pk': 1, 'name': 'SURE-3', 'description': '', 'map': '1-2: SS-16 / pins; 3: SS-16 / sockets',
                        'related': set()}]
         parts = [{'pk': 10, 'name': 'SS-P', 'component_type': 'Contact', 'contact.kind': 'Pin'},

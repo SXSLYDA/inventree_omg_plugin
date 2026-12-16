@@ -6,6 +6,11 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
+## 0.6.36 — 2026-12-16
+
+- **What a part number says comes from OMG's library**: OMG Setup > Cavities' pre-fill and Relate by series ask OMG what a housing's part number takes (pins / sockets) instead of the plugin's own copy of the Deutsch rule - OMG's part-number patterns, the company's own before global ones (DT / DTM / DTP / DTHD, Amphenol AT, DRC, AEC, HD, HDP seeded; add your own families, e.g. MS / MIL, on OMG's Library page). One call for every connector in Relate by series. Needs OMG v218.
+- **OMG Parts tile scrolls again** (dashboard): InvenTree gives a dashboard item no height of its own, so the tile's tabs couldn't scroll and the Relate / Fill buttons were cut off below the list. The item now measures its tile and fits it (following it when the tile or window is resized), each tab scrolls inside, and the Fill / Relate button stays pinned at the bottom of the list. No OMG change. Panel change - build without `-SkipBuild`.
+
 ## 0.6.35 — 2026-12-16
 
 - **Pins upper case, the same as OMG** (OMG Setup, and InvenTree's own Parameters tab): Resistor Pins, Diode Pins, Bussed Pins and the Cavity Map's cavities are saved through OMG's tidy rule - "(a, b) 120" is "(A, B) 120 Ω", "a > b" is "A > B", "a-c: DT-16" is "A-C: DT-16". OMG Setup tidies them on Save (the resistor and diode pin boxes type upper case); typed on InvenTree's Parameters tab they're tidied by the parameter-saved event, like the Key. A list that doesn't read is left as typed for OMG's checks to say. Existing values: OMG's Component Settings - Review values. Needs OMG v216.

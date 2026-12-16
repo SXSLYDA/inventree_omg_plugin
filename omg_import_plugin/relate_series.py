@@ -9,8 +9,9 @@ norm_series call for everything) it isn't related to yet, for a person to tick a
   preview(config) -> {'items': [{part: {pk, name, description}, series: [..], add: [part info]}], 'skipped': [..]}
   apply(config, items) -> relates the ticked parts: [{part, add: [pks]}] -> {'related': n, 'connectors': n}
 
-Pins and sockets don't swap: a contact is only offered to a connector that takes its kind - Deutsch P housings
-(DT04, HDP24-...P) and Receptacles take pins, S housings (DT06, ...S) and Plugs take sockets. A contact or connector
+Pins and sockets don't swap: a contact is only offered to a connector that takes its kind - each Cavity Map range's
+pins / sockets, else what OMG's library says its part number takes (DT04 pins, DRC16-40S sockets - one call for
+every connector), else its Side (Receptacles pins, Plugs sockets). A contact or connector
 whose kind can't be told is still offered, but not ticked ('unsure'). Blanks and seals fit either.
 
 Left out: Deutsch junctions / splice / resistor plugs (bulk_fill.deutsch_special - nothing is crimped into
@@ -27,7 +28,6 @@ from .pin_socket import (  # noqa: F401
     contact_kind,
     map_kinds,
     stored_kind,
-    takes_by_part_number,
 )
 
 SOLDER = 'solder'
@@ -53,7 +53,8 @@ def map_series(text):
 
 def plan(connectors, by_key, keys):
     """
-    [{part, series, add}] - for each connector {pk, name, description, map, related: {pks}} the parts of its
+    [{part, series, add}] - for each connector {pk, name, description, map, related: {pks}, takes (what OMG's
+    library says its part number takes), side} the parts of its
     series (by_key: {series key: [part info]}, keys: {series as written: key}) it isn't related to yet.
     Pure - no InvenTree.
     """
@@ -62,7 +63,7 @@ def plan(connectors, by_key, keys):
         if deutsch_special(c['name']):
             continue
         series = map_series(c['map'])
-        takes = map_kinds(c['map'], c['name'], c.get('side', ''))
+        takes = map_kinds(c['map'], c.get('takes', ''), c.get('side', ''))
         wanted, wrong, seen = [], [], set()
         for s in series:
             for p in by_key.get(keys.get(s), []):
@@ -128,6 +129,12 @@ def preview(config):
     by_key, keys, error = _parts_of_series(config, all_series)
     if error:
         return {'error': error, 'items': []}
+    from .part_setup import omg_takes
+    said, error = omg_takes([c['name'] for c in connectors])
+    if error:
+        return {'error': error, 'items': []}
+    for c in connectors:
+        c['takes'] = said.get(c['name'], '')
     return {'error': None, 'items': plan(connectors, by_key, keys), 'connectors_checked': len(connectors),
             'skipped': [c['name'] for c in connectors if deutsch_special(c['name'])]}
 

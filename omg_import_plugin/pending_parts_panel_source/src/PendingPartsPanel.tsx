@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Accordion, ActionIcon, Alert, Anchor, Badge, Button, Checkbox, Group, Loader, SegmentedControl, Stack, Table, Tabs, Text, Tooltip } from '@mantine/core';
 import { IconInfoCircle, IconRefresh } from '@tabler/icons-react';
 
@@ -514,7 +514,7 @@ function AutoFill({ context, onFilled }: { context: InvenTreePluginContext; onFi
                     })}
                 </Stack>
             </div>
-            <Group>
+            <Group style={STICKY_BAR}>
                 <Button size="xs" onClick={runApply} loading={applying} disabled={!picked.size}>
                     Fill {picked.size} {picked.size === 1 ? 'part' : 'parts'}
                 </Button>
@@ -659,7 +659,7 @@ function RelateBySeries({ context, refreshKey = 0 }: { context: InvenTreePluginC
                     </Table.Tbody>
                 </Table>
             </div>
-            <Group>
+            <Group style={STICKY_BAR}>
                 <Button size="xs" onClick={runApply} loading={applying} disabled={!picked.size}>
                     Relate {picked.size} {picked.size === 1 ? 'part' : 'parts'}
                 </Button>
@@ -749,14 +749,45 @@ function FillAndRelate({ context }: { context: InvenTreePluginContext }) {
     );
 }
 
+// the button that saves a list stays in view at the bottom of the scrolling tab
+const STICKY_BAR: React.CSSProperties = {
+    position: 'sticky', bottom: 0, zIndex: 1, padding: '6px 0',
+    background: 'var(--mantine-color-body)', borderTop: '1px solid var(--mantine-color-default-border)',
+};
+
+// InvenTree doesn't give a dashboard item's content a height ("height: 100%" comes to nothing), so the tile's
+// own box is measured: the item is as tall as from its top to the bottom of the dashboard tile (or of the window,
+// shown anywhere else), and follows it when the tile or window is resized
+function useFitHeight() {
+    const ref = useRef<HTMLDivElement>(null);
+    const [height, setHeight] = useState<number>();
+    useLayoutEffect(() => {
+        const el = ref.current;
+        if (!el) return;
+        const tile = el.closest('.react-grid-item') as HTMLElement | null;
+        const fit = () => {
+            const top = el.getBoundingClientRect().top;
+            const bottom = tile ? tile.getBoundingClientRect().bottom - 12 : window.innerHeight - 16;
+            setHeight(Math.max(240, Math.floor(bottom - top)));
+        };
+        fit();
+        const watch = new ResizeObserver(fit);
+        if (tile) watch.observe(tile);
+        window.addEventListener('resize', fit);
+        return () => { watch.disconnect(); window.removeEventListener('resize', fit); };
+    }, []);
+    return { ref, height };
+}
+
 function OMGPartsItem({ context }: { context: InvenTreePluginContext }) {
     const [pending, setPending] = useState<number | null>(null);
     const [problems, setProblems] = useState<number | null>(null);
     const [waiting, setWaiting] = useState<number | null>(null);
+    const { ref, height } = useFitHeight();
     return (
-        // the dashboard tile is a fixed height: the tab's content scrolls inside it, so a message never pushes the
-        // list out of reach
-        <Stack gap="xs" style={{ height: '100%', minHeight: 0 }}>
+        // the tile is a fixed height: the tab's content scrolls inside it, so a message never pushes the list
+        // out of reach
+        <Stack ref={ref} gap="xs" style={{ height, minHeight: 0, overflow: 'hidden' }}>
             <Text size="sm" fw={600} c={context.theme.primaryColor}>OMG Parts</Text>
             <Tabs defaultValue="pending" style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
                 <Tabs.List>

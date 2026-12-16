@@ -101,6 +101,16 @@ def omg_rules(**asks):
     return omg_call("post", "/api/parts/rules/", asks)
 
 
+def omg_takes(names):
+    """({part number: 'pin' / 'socket' / ''}, error) - what OMG's library says each housing's part number takes
+    (its part-number patterns, the company's own first): DT04-2P pins, DRC16-40S sockets."""
+    names = sorted({str(n) for n in names if str(n or '').strip()})
+    if not names:
+        return {}, None
+    answers, error = omg_rules(takes=names)
+    return ({} if error else (answers or {}).get("takes") or {}), error
+
+
 def _plugin():
     from plugin.registry import registry
     return registry.get_plugin("omg-harness-import")
@@ -439,10 +449,9 @@ def _parts_of_series(config, series_list):
 
 def cavity_state(part, config, extra_series=None):
     """(everything the Cavity panel shows for one connector, error) - the map parsed by OMG."""
-    from .pin_socket import takes_by_part_number
     map_name = _role_template(config, "connector.cavity_map")
     raw = (get_part_parameter_str(part, map_name) if map_name else None) or ""
-    answers, error = omg_rules(parse_cavity_map=raw)
+    answers, error = omg_rules(parse_cavity_map=raw, takes=[part.name])
     if error:
         return None, error
     rows = answers.get("cavity_map") or []
@@ -477,8 +486,9 @@ def cavity_state(part, config, extra_series=None):
         "raw": raw,
         "rows": [{k: r.get(k) for k in ("cavities", "series", "solder", "sealing", "max_od", "blank", "contact", "seal",
                                          "takes", "problems")} for r in rows],
-        # what a range takes when it doesn't say (pins / sockets): a Deutsch housing's P / S, else '' (any)
-        "takes_default": takes_by_part_number(part.name),
+        # what a range takes when it doesn't say (pins / sockets): what OMG's library says the part number
+        # takes, else '' (any)
+        "takes_default": (answers.get("takes") or {}).get(part.name, ""),
         # the connector's Preferred Parts (the stars) and where a choice is still needed
         "preferred": preferred,
         "preferred_template_exists": bool(preferred_name and _template(preferred_name)),
