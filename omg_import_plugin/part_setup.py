@@ -101,6 +101,15 @@ def omg_rules(**asks):
     return omg_call("post", "/api/parts/rules/", asks)
 
 
+def _ways(answers, name):
+    """The ways OMG's library read from the part number (rules "decode"), or None."""
+    fields = (((answers.get("decode") or {}).get(name)) or {}).get("fields") or {}
+    try:
+        return int(fields["ways"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def omg_takes(names):
     """({part number: 'pin' / 'socket' / ''}, error) - what OMG's library says each housing's part number takes
     (its part-number patterns, the company's own first): DT04-2P pins, DRC16-40S sockets."""
@@ -451,7 +460,7 @@ def cavity_state(part, config, extra_series=None):
     """(everything the Cavity panel shows for one connector, error) - the map parsed by OMG."""
     map_name = _role_template(config, "connector.cavity_map")
     raw = (get_part_parameter_str(part, map_name) if map_name else None) or ""
-    answers, error = omg_rules(parse_cavity_map=raw, takes=[part.name])
+    answers, error = omg_rules(parse_cavity_map=raw, takes=[part.name], decode=[part.name])
     if error:
         return None, error
     rows = answers.get("cavity_map") or []
@@ -489,6 +498,9 @@ def cavity_state(part, config, extra_series=None):
         # what a range takes when it doesn't say (pins / sockets): what OMG's library says the part number
         # takes, else '' (any)
         "takes_default": (answers.get("takes") or {}).get(part.name, ""),
+        # the ways its part number says (OMG's library - DT06-12SA: 12), so the panel can say when the map's
+        # cavities don't add up to it; null when no pattern reads the number
+        "ways_by_number": _ways(answers, part.name),
         # the connector's Preferred Parts (the stars) and where a choice is still needed
         "preferred": preferred,
         "preferred_template_exists": bool(preferred_name and _template(preferred_name)),

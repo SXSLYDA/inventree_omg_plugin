@@ -1087,6 +1087,7 @@ interface CavityState {
     rows: { cavities: string; series: string; solder: boolean; sealing: string; max_od: number | null; blank: string;
         contact?: string; seal?: string; takes?: string; problems: string[] }[];
     takes_default: string;                  // what a range takes when it doesn't say - a Deutsch P / S ('' = any)
+    ways_by_number: number | null;          // the ways OMG's library reads from the part number (DT06-12SA: 12)
     preferred: string;                      // the connector's Preferred Parts (the stars)
     preferred_template_exists: boolean;
     choices: PartChoice[];
@@ -1121,6 +1122,17 @@ const contactKind = (p: PartInfo) => {
 // a part name as OMG compares them (case, spaces and dashes ignored)
 const nameKey = (v: string) => (v || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
 const starsOf = (data: CavityState) => new Set((data.preferred || '').split(',').map((v) => nameKey(v)).filter(Boolean));
+
+// How many cavities a range names - counted the way OMG does: 1-12 is 12, A-H is 8 (every letter - a housing that
+// skips I or O is typed A-H, J-K), anything else one each
+const cavityCount = (text: string) => text.split(',').map((t) => t.trim()).filter(Boolean).reduce((n, t) => {
+    const m = t.match(/^(\d+)\s*-\s*(\d+)$/);
+    if (m && +m[1] <= +m[2]) return n + (+m[2] - +m[1] + 1);
+    const l = t.match(/^([A-Za-z])\s*-\s*([A-Za-z])$/);
+    if (l && l[1].toUpperCase() <= l[2].toUpperCase()) return n + l[2].toUpperCase().charCodeAt(0) - l[1].toUpperCase().charCodeAt(0) + 1;
+    return n + 1;
+}, 0);
+const cavitiesWord = (n: number) => `${n} cavit${n === 1 ? 'y' : 'ies'}`;
 
 // The cavities as numbered boxes, coloured by range - what the map says at a glance
 function CavityStrip({ state }: { state: CavityState }) {
@@ -1340,6 +1352,19 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
                     Cavities<Help text="Every cavity this connector has, as ranges (1-12, A-D) or single cavities (A, B, C, E), with the contact series it takes and how it's sealed. OMG's pinout, blanks and Contact Count all come from it. A range that takes two contact sizes (HDP-16, HDP-20): the wire's size picks the contact; the first series gives the empty cavities' blank. Solder cups: series Solder - no contact, seal or blank." />
                 </SectionTitle>
                 <CavityStrip state={state} />
+                {(() => {
+                    const total = rows.reduce((n, r) => n + cavityCount(r.cavities), 0);
+                    const ways = state.ways_by_number;
+                    if (!total && !ways) return null;
+                    const off = !!ways && total !== ways;
+                    return (
+                        <Text size="xs" c={off ? 'orange' : 'dimmed'} data-testid="cavity-total">
+                            {off && <IconAlertTriangle size={12} style={{ verticalAlign: -2, marginRight: 4 }} />}
+                            {cavitiesWord(total)} in {rows.length} range{rows.length === 1 ? '' : 's'}
+                            {ways ? (off ? ` - its part number says ${ways} ways` : ` - the ${ways} ways its part number says`) : ''}
+                        </Text>
+                    );
+                })()}
             </Stack>
 
             <Stack gap="xs">
@@ -1357,6 +1382,7 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
                         <Card key={i} withBorder radius="md" padding="sm">
                             <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="sm" style={{ alignItems: 'end' }}>
                                 <TextInput size="xs" label="Cavities" value={row.cavities} placeholder="1-12, or A, B, C, E"
+                                    description={row.cavities.trim() ? cavitiesWord(cavityCount(row.cavities)) : 'e.g. A-H, J-K (no I)'}
                                     disabled={!state.can_edit} onChange={(e) => setRow(i, { cavities: e.currentTarget.value })} />
                                 {(state.series_choices || []).length
                                     ? <MultiSelect size="xs" label="Takes contacts of series" searchable disabled={!state.can_edit}

@@ -6,6 +6,10 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
+## 0.6.38 — 2026-12-17
+
+- **Cavities counted** (OMG Setup > Cavities): each range says how many cavities it names (1-12: 12, A-H: 8 - every letter, so a housing that skips I is typed A-H, J-K), and a line under the cavity boxes adds them up against the ways OMG's library reads from the part number (DT06-12SA: 12) - orange when they don't match. Needs OMG v221. Panel change - build without `-SkipBuild`.
+
 ## 0.6.37 — 2026-12-16
 
 - **Clean-up**: unused code removed (`is_accessory_part`, `find_parts_by_parameter_native`, `_flag_connector_part_issue`, `_labels_text` and an unused import in reconciliation). No behaviour change, no panel change, no migration.
