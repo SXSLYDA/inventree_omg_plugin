@@ -19,38 +19,21 @@ them), assemblies, and Solder cavities (no contacts). Nothing is ever un-related
 import re
 
 from .bulk_fill import deutsch_special
+from .pin_socket import (  # noqa: F401
+    PIN,
+    SOCKET,
+    TAKES,
+    connector_takes,
+    contact_kind,
+    map_kinds,
+    stored_kind,
+    takes_by_part_number,
+)
 
 SOLDER = 'solder'
-PIN, SOCKET = 'pin', 'socket'
+
 # what goes in a cavity - a connector or anything else with a Contact Series set is never offered
 CAVITY_TYPES = {'contact', 'blank', 'seal'}
-
-# Deutsch contacts: 0460 / 1060 = pin, 0462 / 1062 = socket
-_DEUTSCH_CONTACT_KIND = re.compile(r'^(?:04|10)6([02])-')
-# Deutsch housings: the letter after the way count - P = pins, S = sockets
-_DEUTSCH_HOUSING_KIND = re.compile(r'^(?:DT[MP]?0[46]-0?\d{1,2}|DRC\d{2}-\d{2}|AEC\d{2}-\d{2}|HD1[046]-\d-\d+|'
-                                   r'HD(?:P2|[BN]?3)[46]-\d{2}-\d{1,2})([PS])', re.I)
-_SOCKET_WORDS = re.compile(r'\b(?:socket|female|receptacle contact)\b', re.I)
-_PIN_WORDS = re.compile(r'\b(?:pin|male|tab)\b', re.I)
-
-
-def contact_kind(name, description=''):
-    """'pin', 'socket' or '' (can't tell) for a contact, from its Deutsch part number or its description."""
-    m = _DEUTSCH_CONTACT_KIND.match(str(name or '').strip())
-    if m:
-        return PIN if m.group(1) == '0' else SOCKET
-    text = str(description or '')
-    socket, pin = bool(_SOCKET_WORDS.search(text)), bool(_PIN_WORDS.search(text))
-    return SOCKET if socket and not pin else PIN if pin and not socket else ''
-
-
-def connector_takes(name, side=''):
-    """The contact kind a connector takes: its Deutsch part number's P / S, else its Side (Receptacle = pins,
-    Plug = sockets - OMG's convention); '' when neither says."""
-    m = _DEUTSCH_HOUSING_KIND.match(str(name or '').strip())
-    if m:
-        return PIN if m.group(1).upper() == 'P' else SOCKET
-    return {'receptacle': PIN, 'plug': SOCKET}.get(str(side or '').strip().lower(), '')
 
 
 def map_series(text):
@@ -79,7 +62,7 @@ def plan(connectors, by_key, keys):
         if deutsch_special(c['name']):
             continue
         series = map_series(c['map'])
-        takes = connector_takes(c['name'], c.get('side', ''))
+        takes = map_kinds(c['map'], c['name'], c.get('side', ''))
         wanted, wrong, seen = [], [], set()
         for s in series:
             for p in by_key.get(keys.get(s), []):
@@ -88,8 +71,9 @@ def plan(connectors, by_key, keys):
                 seen.add(p['pk'])
                 if str(p.get('component_type') or '').lower() not in CAVITY_TYPES:
                     continue                    # e.g. a connector with a Contact Series on it by mistake
-                kind = contact_kind(p['name'], p.get('description', '')) if p.get('component_type') == 'Contact' else ''
-                if kind and takes and kind != takes:
+                kind = (stored_kind(p.get('contact.kind')) or contact_kind(p['name'], p.get('description', ''))
+                        if p.get('component_type') == 'Contact' else '')
+                if kind and takes and kind not in takes:
                     if p['pk'] in c['related']:
                         wrong.append(p)         # already related the wrong way round - for a person to undo
                     continue                    # a pin for a socket housing, or the other way round
@@ -97,6 +81,7 @@ def plan(connectors, by_key, keys):
                     continue
                 wanted.append({**p, 'kind': kind,
                                'unsure': p.get('component_type') == 'Contact' and not (kind and takes)})
+        takes = 'pins and socket' if len(takes) > 1 else next(iter(takes), '')     # the panel adds the last "s"
         if wanted or wrong:
             out.append({'part': {'pk': c['pk'], 'name': c['name'], 'description': c['description']},
                         'series': series, 'takes': takes, 'wrong': [{'pk': p['pk'], 'name': p['name']} for p in wrong], 'add': sorted(wanted, key=lambda p: (p.get('component_type', ''), p['name']))})

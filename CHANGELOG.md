@@ -6,6 +6,13 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
+## 0.6.33 — 2026-12-16
+
+- **Changing a part's Component Type asks first, saves, and shows Details** (OMG Setup): picking another type now opens "Change it to Contact?" - it says what the new type doesn't use and takes off - then "Change and save" saves it straight away (with any other Details changes) and switches to the Details tab for what the new type needs. "Keep it a Connector" leaves it as it was. A part with no type yet just takes the pick. Panel change - build without `-SkipBuild`.
+- **Auto-fill and Relate by series are one tab: "Fill & relate"** (OMG Parts dashboard): step 1 fills the parameters, step 2 relates by series - and step 2 looks again by itself after a fill is saved, since relating goes by the Contact Series and Pin or Socket the fill just set. Pin / socket rules moved to `pin_socket.py` (no Django - the Mouser fill uses them too). Panel change - build without `-SkipBuild`.
+- **Pins and sockets per cavity range** (OMG Setup > Cavities): each range has a "Takes" - Pins, Sockets, or left as its part number says (a Deutsch DT04 pins, DT06 sockets; anything else: any). A housing that takes both (Sure Seal) says it per range. Saved in the Cavity Map as `pins` / `sockets` (`1-2: SS-16 / pins; 3: SS-16 / sockets`). "Contact when several fit" only offers contacts of the range's kind, and a pin and a socket no longer count as fitting equally. Needs OMG v213 (reads and writes it, and picks each cavity's contact by it). Panel change - build without `-SkipBuild`.
+- **Contacts get Pin or Socket** (new optional parameter on contacts, from OMG v213 - run Create missing templates): the Mouser fill sets it from a Deutsch number (0460 pin, 0462 socket) or the listing's words ("pin", "socket", "male", "female"). Relate by series uses a contact's own Pin or Socket before guessing, and a connector's Cavity Map pins / sockets before its part number or Side - a Sure Seal is offered both kinds. Tests in `test_mouser_parameters.py`.
+
 ## 0.6.32 — 2026-12-16
 
 - **Junction port names and keys kept one way** (OMG Setup > Details, Junction): a port named "a" is "A" (typed in lower case, it shows upper case), its pins in Inside connections likewise ("a1" is A1), and a port's key is the key itself ("Key coded b" is B), as OMG keeps them. Panel change - build without `-SkipBuild`.

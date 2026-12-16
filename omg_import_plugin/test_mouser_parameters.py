@@ -218,4 +218,3 @@ class CleanKeyTests(unittest.TestCase):
         self.assertEqual(clean_key('J 1939'), 'J1939')
         for none in ('', 'None', 'No key', 'n/a', '-', 'Uncoded', 'Not keyed'):
             self.assertEqual(clean_key(none), '', none)
-

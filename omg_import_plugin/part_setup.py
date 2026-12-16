@@ -363,7 +363,7 @@ def _part_info(part, config):
             "thumbnail": part_thumbnail(part),
             "component_type": (get_part_parameter_str(part, type_name) if type_name else None) or "",
             "series": series}
-    for role in ("contact.min_gauge", "contact.max_gauge", "contact.plating", "seal.min_od", "seal.max_od"):
+    for role in ("contact.min_gauge", "contact.max_gauge", "contact.plating", "contact.kind", "seal.min_od", "seal.max_od"):
         name = _role_template(config, role)
         if name:
             info[role] = get_part_parameter_str(part, name) or ""
@@ -422,6 +422,7 @@ def _parts_of_series(config, series_list):
 
 def cavity_state(part, config, extra_series=None):
     """(everything the Cavity panel shows for one connector, error) - the map parsed by OMG."""
+    from .pin_socket import takes_by_part_number
     map_name = _role_template(config, "connector.cavity_map")
     raw = (get_part_parameter_str(part, map_name) if map_name else None) or ""
     answers, error = omg_rules(parse_cavity_map=raw)
@@ -445,10 +446,11 @@ def cavity_state(part, config, extra_series=None):
     # several related parts fitting a range equally with nothing preferred: OMG says where (part_choices)
     preferred_name = _role_template(config, "connector.preferred_parts")
     preferred = (get_part_parameter_str(part, preferred_name) if preferred_name else None) or ""
-    asked, error = omg_rules(choices={"cavity_map": raw, "preferred": preferred, "parts": [
-        {"pk": p["pk"], "name": p["name"], "ipn": p["ipn"], "type": (p["component_type"] or "").lower(),
-         "series": p["series"], "min_gauge": p.get("contact.min_gauge"), "max_gauge": p.get("contact.max_gauge"),
-         "plating": p.get("contact.plating"), "min_od": p.get("seal.min_od"), "max_od": p.get("seal.max_od")}
+    asked, error = omg_rules(choices={"cavity_map": raw, "preferred": preferred, "connector": part.name, "parts": [
+        {"pk": p["pk"], "name": p["name"], "ipn": p["ipn"], "description": p["description"],
+         "type": (p["component_type"] or "").lower(), "series": p["series"], "min_gauge": p.get("contact.min_gauge"),
+         "max_gauge": p.get("contact.max_gauge"), "plating": p.get("contact.plating"), "kind": p.get("contact.kind"),
+         "min_od": p.get("seal.min_od"), "max_od": p.get("seal.max_od")}
         for p in related if (p["component_type"] or "").lower() in ("contact", "blank", "seal")]})
     choices = [] if error else ((asked or {}).get("choices") or [])
     return {
@@ -457,7 +459,9 @@ def cavity_state(part, config, extra_series=None):
         "map_template_exists": bool(map_name and _template(map_name)),
         "raw": raw,
         "rows": [{k: r.get(k) for k in ("cavities", "series", "solder", "sealing", "max_od", "blank", "contact", "seal",
-                                         "problems")} for r in rows],
+                                         "takes", "problems")} for r in rows],
+        # what a range takes when it doesn't say (pins / sockets): a Deutsch housing's P / S, else '' (any)
+        "takes_default": takes_by_part_number(part.name),
         # the connector's Preferred Parts (the stars) and where a choice is still needed
         "preferred": preferred,
         "preferred_template_exists": bool(preferred_name and _template(preferred_name)),

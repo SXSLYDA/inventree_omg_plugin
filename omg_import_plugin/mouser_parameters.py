@@ -230,6 +230,11 @@ def omg_values(data, component_type):
         elif 'mm2' in gauges:
             values['contact.min_gauge'] = values['contact.max_gauge'] = gauges['mm2']
         values['contact.strip_length'] = _num(_attr(data, 'strip_length'))
+        if component_type == 'Contact':      # pin or socket: a Deutsch number (0460 / 0462), else the listing's words
+            from .pin_socket import contact_kind
+            kind = contact_kind(data.get('mpn'), data.get('description'))
+            if kind:
+                values['contact.kind'] = kind.capitalize()
     elif component_type == 'Connector':
         if data.get('contact_count'):
             values['connector.contact_count'] = str(data['contact_count'])

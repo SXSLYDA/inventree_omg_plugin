@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Accordion, ActionIcon, Alert, Anchor, Badge, Button, Checkbox, Group, Loader, Stack, Table, Tabs, Text, Tooltip } from '@mantine/core';
+import { Accordion, ActionIcon, Alert, Anchor, Badge, Button, Checkbox, Divider, Group, Loader, Stack, Table, Tabs, Text, Tooltip } from '@mantine/core';
 import { IconInfoCircle, IconRefresh } from '@tabler/icons-react';
 
 import { checkPluginVersion, type InvenTreePluginContext } from '@inventreedb/ui';
@@ -357,7 +357,7 @@ function groupErrors(errors: FillError[], labels: Record<string, string>) {
 
 const FILL_URL = '/plugin/omg-harness-import/bulk-fill/';
 
-function AutoFill({ context }: { context: InvenTreePluginContext }) {
+function AutoFill({ context, onFilled }: { context: InvenTreePluginContext; onFilled?: () => void }) {
     const [preview, setPreview] = useState<FillPreview | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -403,6 +403,7 @@ function AutoFill({ context }: { context: InvenTreePluginContext }) {
             const chosen = items.filter((i) => picked.has(i.part.pk)).map((i) => ({ part: i.part.pk, values: i.values }));
             const response = await context.api.post(FILL_URL, { items: chosen }, { timeout: WRITE_TIMEOUT_MS });
             setResult(response.data);
+            onFilled?.();          // step 2 (relate) goes by what was just filled
             await load();
         } catch (err) {
             setError(apiError(err, 'Filling the parameters failed.'));
@@ -537,7 +538,7 @@ interface RelatePreview { items: RelateItem[]; connectors_checked: number; skipp
 // key of one connector - part pair
 const pairKey = (connector: number, part: number) => `${connector}:${part}`;
 
-function RelateBySeries({ context }: { context: InvenTreePluginContext }) {
+function RelateBySeries({ context, refreshKey = 0 }: { context: InvenTreePluginContext; refreshKey?: number }) {
     const [preview, setPreview] = useState<RelatePreview | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -560,6 +561,10 @@ function RelateBySeries({ context }: { context: InvenTreePluginContext }) {
             setLoading(false);
         }
     }, [context.api]);
+
+    // looked already and a fill has just been saved: look again (new Contact Series / Pin or Socket)
+    // biome-ignore lint/correctness/useExhaustiveDependencies: only when a fill was saved
+    useEffect(() => { if (refreshKey && preview) load(); }, [refreshKey]);
 
     const items = preview?.items || [];
     const toggle = (keys: string[], on: boolean) => setPicked((old) => {
@@ -590,7 +595,7 @@ function RelateBySeries({ context }: { context: InvenTreePluginContext }) {
             <Stack gap="xs">
                 <Group gap={6} wrap="nowrap">
                     <Text size="sm">Relate each connector to the contacts and blanks of the series in its Cavity Map.</Text>
-                    <Help text={'A connector mapped "1-12: DT-16" is offered every part whose Contact Series is DT-16 that it isn\'t related to yet. Pins and sockets don\'t swap: P housings (DT04, HDP24...P) and Receptacles get pins (0460, 1060), S housings (DT06, ...S) and Plugs get sockets (0462, 1062). A contact or connector whose pin / socket can\'t be told is offered unticked. Junctions, splice and resistor plugs (DT...-P007, -P021, -PP01, -EP10 ...) are left out. Nothing is un-related - you see everything before it\'s saved.'} />
+                    <Help text={'A connector mapped "1-12: DT-16" is offered every part whose Contact Series is DT-16 that it isn\'t related to yet. Pins and sockets don\'t swap: a connector takes what its Cavity Map ranges say (pins / sockets - a Sure Seal can take both), else P housings (DT04, HDP24...P) and Receptacles get pins, S housings (DT06, ...S) and Plugs get sockets; a contact is what its own Pin or Socket says, else its number (0460 / 1060 pin, 0462 / 1062 socket). A contact or connector whose pin / socket can\'t be told is offered unticked. Junctions, splice and resistor plugs (DT...-P007, -P021, -PP01, -EP10 ...) are left out. Nothing is un-related - you see everything before it\'s saved.'} />
                 </Group>
                 {error && <Alert color="red">{error}</Alert>}
                 <Group><Button size="xs" onClick={load} loading={loading}>Find parts to relate</Button></Group>
@@ -729,6 +734,25 @@ function NotInOmg({ context, onCount }: { context: InvenTreePluginContext; onCou
     );
 }
 
+// Auto-fill and Relate by series as one tab: fill first - relating goes by the Contact Series, Cavity Map and Pin or
+// Socket the fill sets - then relate (it looks again by itself after a fill is saved)
+function FillAndRelate({ context }: { context: InvenTreePluginContext }) {
+    const [filled, setFilled] = useState(0);
+    return (
+        <Stack gap="md">
+            <Stack gap={4}>
+                <Text size="sm" fw={600}>1. Fill in parameters</Text>
+                <AutoFill context={context} onFilled={() => setFilled((n) => n + 1)} />
+            </Stack>
+            <Divider />
+            <Stack gap={4}>
+                <Text size="sm" fw={600}>2. Relate by series</Text>
+                <RelateBySeries context={context} refreshKey={filled} />
+            </Stack>
+        </Stack>
+    );
+}
+
 function OMGPartsItem({ context }: { context: InvenTreePluginContext }) {
     const [pending, setPending] = useState<number | null>(null);
     const [problems, setProblems] = useState<number | null>(null);
@@ -744,16 +768,14 @@ function OMGPartsItem({ context }: { context: InvenTreePluginContext }) {
                     <Tabs.Tab value="setup" rightSection={problems ? <Badge size="xs" color="orange">{problems}</Badge> : null}>
                         Needs setup
                     </Tabs.Tab>
-                    <Tabs.Tab value="fill">Auto-fill</Tabs.Tab>
-                    <Tabs.Tab value="relate">Relate by series</Tabs.Tab>
+                    <Tabs.Tab value="fill">Fill &amp; relate</Tabs.Tab>
                     <Tabs.Tab value="sync" rightSection={waiting ? <Badge size="xs" color="red">{waiting}</Badge> : null}>
                         Not in OMG
                     </Tabs.Tab>
                 </Tabs.List>
                 <Tabs.Panel value="pending" pt="xs"><PendingPartsItem context={context} onCount={setPending} /></Tabs.Panel>
                 <Tabs.Panel value="setup" pt="xs"><NeedsSetup context={context} onCount={setProblems} /></Tabs.Panel>
-                <Tabs.Panel value="fill" pt="xs"><AutoFill context={context} /></Tabs.Panel>
-                <Tabs.Panel value="relate" pt="xs"><RelateBySeries context={context} /></Tabs.Panel>
+                <Tabs.Panel value="fill" pt="xs"><FillAndRelate context={context} /></Tabs.Panel>
                 <Tabs.Panel value="sync" pt="xs"><NotInOmg context={context} onCount={setWaiting} /></Tabs.Panel>
             </Tabs>
         </Stack>

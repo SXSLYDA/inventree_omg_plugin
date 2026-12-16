@@ -983,6 +983,7 @@ interface CavityRow {
     blank: string;          // a chosen blank (part name), any series - '' = the series' own blank
     contact: string;        // the contact this range uses when several fit equally - '' = the starred / any
     seal: string;           // the same for its wire seals
+    takes: string;          // 'pin' / 'socket' - the kind of contact the range takes ('' = its part number says, or any)
     problems?: string[];
 }
 
@@ -998,7 +999,8 @@ interface CavityState {
     map_template_exists: boolean;
     raw: string;
     rows: { cavities: string; series: string; solder: boolean; sealing: string; max_od: number | null; blank: string;
-        contact?: string; seal?: string; problems: string[] }[];
+        contact?: string; seal?: string; takes?: string; problems: string[] }[];
+    takes_default: string;                  // what a range takes when it doesn't say - a Deutsch P / S ('' = any)
     preferred: string;                      // the connector's Preferred Parts (the stars)
     preferred_template_exists: boolean;
     choices: PartChoice[];
@@ -1019,8 +1021,16 @@ const SEALING_LABELS: Record<string, string> = { none: 'None', mat: 'Mat', indiv
 const splitSeries = (value: string) => [...new Set((value || '').split(/[,|+]/).map((s) => s.trim()).filter(Boolean))];
 const rowsOf = (data: CavityState): CavityRow[] => (data.rows || []).map((r) => ({ cavities: r.cavities, series: r.series,
     sealing: r.sealing, max_od: r.max_od == null ? '' : String(r.max_od), blank: r.blank || '', contact: r.contact || '',
-    seal: r.seal || '', problems: r.problems }));
-const rowKey = (r: CavityRow) => [r.cavities, r.series, r.sealing, r.max_od, r.blank, r.contact, r.seal].join('|');
+    seal: r.seal || '', takes: r.takes || '', problems: r.problems }));
+const rowKey = (r: CavityRow) => [r.cavities, r.series, r.sealing, r.max_od, r.blank, r.contact, r.seal, r.takes].join('|');
+// a contact's kind: its own Pin or Socket, else a Deutsch number (0460 / 1060 pin, 0462 / 1062 socket); '' unknown
+const contactKind = (p: PartInfo) => {
+    const own = String(p['contact.kind'] || '').trim().toLowerCase();
+    if (own.startsWith('pin') || own === 'male') return 'pin';
+    if (own.startsWith('socket') || own === 'female') return 'socket';
+    const m = /^(?:04|10)6([02])-/.exec(String(p.name || ''));
+    return m ? (m[1] === '0' ? 'pin' : 'socket') : '';
+};
 // a part name as OMG compares them (case, spaces and dashes ignored)
 const nameKey = (v: string) => (v || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
 const starsOf = (data: CavityState) => new Set((data.preferred || '').split(',').map((v) => nameKey(v)).filter(Boolean));
@@ -1157,7 +1167,7 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
                 && !Object.values(relatedParts).some((p) => nameKey(p.name) === nameKey(v) || (p.ipn && nameKey(p.ipn) === nameKey(v))));
             const response = await context.api.post(`${PLUGIN}/cavity-setup/${partId}/`, {
                 rows: rows.map((r) => ({ cavities: r.cavities, series: r.series, sealing: r.sealing, max_od: r.max_od, blank: r.blank,
-                    contact: r.contact, seal: r.sealing === 'individual' ? r.seal : '' })),
+                    contact: r.contact, seal: r.sealing === 'individual' ? r.seal : '', takes: r.takes })),
                 preferred: [...new Set([...names, ...others])],
                 related_add: [...related].filter((pk) => !before.has(pk)),
                 related_remove: [...before].filter((pk) => !related.has(pk)),
@@ -1219,7 +1229,8 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
         .map((r) => `${r.cavities.trim()}: ${[r.series.split(/[,|+]/).map((x) => x.trim()).filter(Boolean)
             .map((x) => (x.includes('/') ? `"${x}"` : x)).join(', '), r.sealing || 'none', ...(r.max_od.trim() ? [`maxod ${r.max_od.trim()}`] : []),
             ...(r.blank ? [`blank ${r.blank}`] : []), ...(r.contact ? [`contact ${r.contact}`] : []),
-            ...(r.seal && r.sealing === 'individual' ? [`seal ${r.seal}`] : [])].join(' / ')}`).join('; ');
+            ...(r.seal && r.sealing === 'individual' ? [`seal ${r.seal}`] : []),
+            ...(r.takes ? [r.takes === 'pin' ? 'pins' : 'sockets'] : [])].join(' / ')}`).join('; ');
 
     return (
         <Stack gap="lg">
@@ -1246,7 +1257,8 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
             <Stack gap="xs">
                 {rows.map((row, i) => {
                     const listed = splitSeries(row.series);
-                    const contacts = relatedOfSeries(listed, 'Contact');
+                    const takes = row.takes || state.takes_default || '';
+                    const contacts = relatedOfSeries(listed, 'Contact').filter((p) => !takes || [takes, ''].includes(contactKind(p)));
                     const seals = relatedOfSeries(listed, 'Seal');
                     const blanks = relatedOfSeries(listed.slice(0, 1), 'Blank');
                     const missing = listed.filter((s) => !relatedOfSeries([s], 'Contact').length);
@@ -1289,6 +1301,13 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
                                     <TextInput size="xs" label="Max wire OD (mm)" placeholder="e.g. 3.2" value={row.max_od}
                                         description="Largest insulation OD - blank if unknown"
                                         disabled={!state.can_edit} onChange={(e) => setRow(i, { max_od: e.currentTarget.value })} />
+                                    {!isSolder(row) && (
+                                        <Select size="xs" label="Takes" description="Pins or sockets - a housing with both says it per range"
+                                            data={[{ value: '', label: state.takes_default ? `${state.takes_default === 'pin' ? 'Pins' : 'Sockets'} (part number)` : 'Any' },
+                                                { value: 'pin', label: 'Pins' }, { value: 'socket', label: 'Sockets' }]}
+                                            value={row.takes || ''} allowDeselect={false} disabled={!state.can_edit}
+                                            onChange={(v) => setRow(i, { takes: v || '' })} aria-label={`Range ${i + 1} takes`} />
+                                    )}
                                     {!isSolder(row) && contacts.length > 1 && (
                                         <Select size="xs" label="Contact when several fit" description="Same size and plating - which one"
                                             data={pickData(contacts, row.contact)} value={row.contact} allowDeselect={false} searchable
@@ -1330,7 +1349,7 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
                 })}
                 {state.can_edit && (
                     <Button size="xs" variant="subtle" leftSection={<IconPlus size={14} />} w="fit-content"
-                        onClick={() => setRows((old) => [...old, { cavities: '', series: '', sealing: 'none', max_od: '', blank: '', contact: '', seal: '' }])}>
+                        onClick={() => setRows((old) => [...old, { cavities: '', series: '', sealing: 'none', max_od: '', blank: '', contact: '', seal: '', takes: '' }])}>
                         {rows.length ? 'Add another range (e.g. A-D: DT-8)' : 'Add the cavities (e.g. 1-12: DT-16)'}</Button>
                 )}
                 {preview && <Text size="xs" c="dimmed">Cavity Map: {preview}</Text>}
@@ -1607,14 +1626,17 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
 
     // fields with a value that this type doesn't use - left from an earlier type (a Contact Series kept when a
     // Contact became a Connector). Saving takes them off, so OMG never reads them as this part's.
-    const unused = useMemo(() => {
-        if (!state || !state.fields || !profile) return [] as string[];
-        const uses = new Set(['part.component_type', ...profile.required, ...profile.optional, ...(profile.own_pins ?? [])]);
+    const unusedFor = useCallback((prof: Profile | null) => {
+        if (!state || !state.fields || !prof) return [] as string[];
+        const uses = new Set(['part.component_type', ...prof.required, ...prof.optional, ...(prof.own_pins ?? [])]);
         const locked = new Set(state.design?.roles ?? []);
         return Object.entries(state.fields)
             .filter(([role, field]) => !uses.has(role) && !locked.has(role) && field.exists && (field.value ?? '') !== '')
             .map(([role]) => role);
-    }, [state, profile]);
+    }, [state]);
+    const unused = useMemo(() => unusedFor(profile), [unusedFor, profile]);
+    // a new Component Type picked: asked first (it changes what OMG reads), then saved and Details shown
+    const [typeAsk, setTypeAsk] = useState<string | null>(null);
 
     // what's changed on Details (type, fields, the own-pins switch clearing values, unused fields to remove)
     const detailChanges = useMemo(() => {
@@ -1627,17 +1649,19 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
         return n;
     }, [state, componentType, values, own, ownOn, unused]);
 
-    const save = useCallback(async () => {
+    const save = useCallback(async (typeNow?: string) => {
         if (!state) return;
         setSaving(true);
+        const ctype = typeNow ?? componentType;
+        const prof = (ctype && state.profiles?.[ctype]) || null;
         const payload: Record<string, string> = {};
-        if (profile) {
-            for (const role of [...profile.required, ...profile.optional]) payload[role] = values[role] ?? '';
-            for (const role of profile.own_pins ?? []) payload[role] = ownOn ? (values[role] ?? '') : '';   // off: cleared
-            for (const role of unused) payload[role] = '';      // not this type's - taken off
+        if (prof) {
+            for (const role of [...prof.required, ...prof.optional]) payload[role] = values[role] ?? '';
+            for (const role of prof.own_pins ?? []) payload[role] = ownOn ? (values[role] ?? '') : '';   // off: cleared
+            for (const role of unusedFor(prof)) payload[role] = '';      // not this type's - taken off
         }
         try {
-            apply((await context.api.post(`${PLUGIN}/part-setup/${partId}/`, { component_type: componentType, values: payload }, LONG)).data);
+            apply((await context.api.post(`${PLUGIN}/part-setup/${partId}/`, { component_type: ctype, values: payload }, LONG)).data);
             notifications.show({ color: 'green', title: TITLE, message: 'Saved.' });
             setRecheck((n) => n + 1);                  // the data check badge follows what was just saved
         } catch (error: any) {
@@ -1646,7 +1670,7 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
         } finally {
             setSaving(false);
         }
-    }, [state, profile, values, componentType, context.api, partId, apply, ownOn, unused]);
+    }, [state, values, componentType, context.api, partId, apply, ownOn, unusedFor]);
 
     const goTab = useCallback((next: string) => setTab(next), []);
     const reloadQuiet = useCallback(() => { load(); setRecheck((n) => n + 1); }, [load]);   // after a Cavities / Accessories save
@@ -1663,8 +1687,35 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
     const missing = state.missing_required;
     const typeChanged = !!componentType && componentType !== savedType;
 
+    const askUnused = typeAsk ? unusedFor(state.profiles?.[typeAsk] || null) : [];
+    const typeModal = (
+        <Modal opened={!!typeAsk} onClose={() => setTypeAsk(null)} centered size="md"
+            title={<Text fw={600}>Change it to {typeAsk}?</Text>}>
+            <Stack gap="sm">
+                <Text size="sm">This part is a <b>{savedType}</b>. Making it a <b>{typeAsk}</b> changes what OMG reads from
+                    it - it's saved now, then Details shows what a {typeAsk} needs.</Text>
+                {askUnused.length > 0 && (
+                    <Text size="sm" c="orange.8">A {typeAsk} doesn't use these, so they're taken off: {askUnused.map((r) =>
+                        `${state.fields[r]?.template || r} (${state.fields[r]?.value})`).join(', ')}.</Text>
+                )}
+                {detailChanges > 0 && <Text size="xs" c="dimmed">Your other changes on Details are saved with it.</Text>}
+                <Group justify="flex-end">
+                    <Button variant="default" onClick={() => setTypeAsk(null)} disabled={saving}>Keep it a {savedType}</Button>
+                    <Button color="orange" loading={saving} onClick={async () => {
+                        const next = typeAsk as string;
+                        setComponentType(next);
+                        await save(next);
+                        setTypeAsk(null);
+                        setTab('details');
+                    }}>Change and save</Button>
+                </Group>
+            </Stack>
+        </Modal>
+    );
+
     return (
         <Stack gap="md">
+            {typeModal}
             <Group justify="space-between" align="flex-start" wrap="nowrap">
                 <Group gap="md" wrap="nowrap" align="flex-start">
                     <ThemeIcon size={50} radius="md" variant="light" color={missing.length || !savedType ? 'orange' : 'indigo'}>
@@ -1676,7 +1727,11 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
                                 placeholder="What is this part?" searchable allowDeselect={false}
                                 disabled={!state.can_edit || !state.fields['part.component_type']?.exists
                                     || !!state.design?.roles.includes('part.component_type')}
-                                onChange={(v) => setComponentType(v ?? '')}
+                                onChange={(v) => {
+                                    const next = v ?? '';
+                                    if (state.profile && next && next !== state.profile) setTypeAsk(next);   // a change: ask
+                                    else { setComponentType(next); setTab('details'); }      // first pick: fill it in
+                                }}
                                 error={errors['part.component_type'] || (!state.fields['part.component_type']?.exists
                                     ? `No '${state.fields['part.component_type']?.template}' template in InvenTree yet` : undefined)} />
                         </Group>
@@ -1737,7 +1792,7 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
                             ownOn={ownOn} setOwnPins={setOwnPins} goTab={goTab} onProblems={setDetailProblems}
                             addOption={addOption} listChanged={listChanged} />
                         <SaveBar count={detailChanges} saving={saving} disabled={!state.can_edit || !componentType || detailProblems > 0}
-                            onSave={save} onDiscard={() => apply(state)} />
+                            onSave={() => save()} onDiscard={() => apply(state)} />
                     </Stack>
                 </Tabs.Panel>
                 {hasCavities && (

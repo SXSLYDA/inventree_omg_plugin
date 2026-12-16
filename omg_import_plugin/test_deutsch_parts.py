@@ -11,6 +11,7 @@ if not settings.configured:                 # on its own: the plugin's modules o
     settings.configure()
 
 from .bulk_fill import HD_INSERT_COUNT, deutsch_cavity_map, deutsch_series, deutsch_special, guess_type  # noqa: E402
+from . import mouser_parameters as mp  # noqa: E402
 from .relate_series import connector_takes, contact_kind, map_series, plan  # noqa: E402
 
 SERIES = ['DT', 'DTM', 'DTP', 'DRC', 'AEC', 'HD10', 'HD30', 'HDP20']
@@ -114,3 +115,32 @@ class RelateBySeriesTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PinOrSocketTests(unittest.TestCase):
+    """A contact's Pin or Socket from Mouser: a Deutsch number, else the listing's words."""
+
+    def test_kind(self):
+        self.assertEqual(mp.omg_values({'mpn': '0462-201-16141', 'description': 'Contact'}, 'Contact')['contact.kind'], 'Socket')
+        self.assertEqual(mp.omg_values({'mpn': 'X1', 'description': 'Automotive Connectors PIN CONTACT 16 AWG'},
+                                    'Contact')['contact.kind'], 'Pin')
+        self.assertNotIn('contact.kind', mp.omg_values({'mpn': 'X1', 'description': 'Contact, size 16'}, 'Contact'))
+
+
+class MapKindsTests(unittest.TestCase):
+    """Relate by series: what a connector takes, per Cavity Map range (Sure Seal: both)."""
+
+    def test_map_kinds(self):
+        from .relate_series import map_kinds, plan, takes_by_part_number
+        self.assertEqual([takes_by_part_number(n) for n in ('DT04-4P', 'DT06-2S', 'ABC')], ['pin', 'socket', ''])
+        self.assertEqual(map_kinds('1-2: SS-16 / pins; 3: SS-16 / sockets', 'SURE-3'), {'pin', 'socket'})
+        self.assertEqual(map_kinds('1-4: DT-16 / individual', 'DT04-4P'), {'pin'})
+        self.assertEqual(map_kinds('1-4: DT-16 / sockets', 'DT04-4P'), {'socket'})
+        connectors = [{'pk': 1, 'name': 'SURE-3', 'description': '', 'map': '1-2: SS-16 / pins; 3: SS-16 / sockets',
+                       'related': set()}]
+        parts = [{'pk': 10, 'name': 'SS-P', 'component_type': 'Contact', 'contact.kind': 'Pin'},
+                 {'pk': 11, 'name': 'SS-S', 'component_type': 'Contact', 'contact.kind': 'Socket'}]
+        out = plan(connectors, {'SS16': parts}, {'SS-16': 'SS16'})
+        self.assertEqual(sorted(p['name'] for p in out[0]['add']), ['SS-P', 'SS-S'])      # both kinds offered
+        self.assertEqual(out[0]['takes'] + 's', 'pins and sockets')
+
