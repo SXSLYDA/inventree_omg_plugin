@@ -685,7 +685,7 @@ def _worker_running():
 
 
 from .sales_order_export import SalesOrderPartsListExportView
-from .part_setup import CavitySetupView, ListOptionView, PartSetupView
+from .part_setup import CavitySetupView, CorsaReviewView, ListOptionView, PartSetupView
 from .accessory_setup import AccessorySetupView
 
 class OmgSyncView(APIView):
@@ -732,6 +732,7 @@ urlpatterns = [
     # Part Setup / Cavities panels (part_setup.py)
     path("part-setup/<int:pk>/", PartSetupView.as_view(), name="omg-part-setup"),
     path("list-option/", ListOptionView.as_view(), name="omg-list-option"),
+    path("corsa-review/<int:pk>/", CorsaReviewView.as_view(), name="omg-corsa-review"),
     path("cavity-setup/<int:pk>/", CavitySetupView.as_view(), name="omg-cavity-setup"),
     path("accessory-setup/<int:pk>/", AccessorySetupView.as_view(), name="omg-accessory-setup"),
 ]

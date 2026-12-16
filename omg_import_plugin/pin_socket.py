@@ -41,7 +41,8 @@ def connector_takes(name, side=''):
     return {'receptacle': PIN, 'plug': SOCKET}.get(str(side or '').strip().lower(), '')
 
 
-TAKES = {'pins': PIN, 'pin': PIN, 'male': PIN, 'sockets': SOCKET, 'socket': SOCKET, 'female': SOCKET}
+TAKES = {'pins': PIN, 'pin': PIN, 'male': PIN, 'sockets': SOCKET, 'socket': SOCKET, 'female': SOCKET,
+         'either': 'either', 'any': 'either', 'both': 'either'}
 
 
 def takes_by_part_number(name):
@@ -61,7 +62,8 @@ def map_kinds(text, name, side=''):
         if entry.split(':', 1)[1].split('/', 1)[0].strip().lower() == 'solder':
             continue
         said = [TAKES[o] for o in options if o in TAKES]
-        kinds.update(said)
+        for k in said:
+            kinds.update({PIN, SOCKET} if k == 'either' else {k})
         unsaid = unsaid or not said
     if unsaid or not kinds:
         guess = connector_takes(name, side)
@@ -72,4 +74,5 @@ def map_kinds(text, name, side=''):
 
 def stored_kind(value):
     """A contact's own Pin or Socket parameter as 'pin' / 'socket' ('' if not set)."""
-    return TAKES.get(str(value or '').strip().lower(), '')
+    kind = TAKES.get(str(value or '').strip().lower(), '')
+    return kind if kind in (PIN, SOCKET) else ''

@@ -664,6 +664,36 @@ class ListOptionView(APIView):
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
 
+class CorsaReviewView(APIView):
+    """
+    What OMG's Corsa Technic check found for this part (OMG's corsa_fill - checked automatically when a part comes
+    in, e.g. from Mouser): the box at the top of OMG Setup.
+      GET  /plugin/omg-harness-import/corsa-review/<part pk>/            -> {parts: [review], can_apply, error}
+      POST /plugin/omg-harness-import/corsa-review/<part pk>/ {check, action: 'apply', keys} | {check, action:
+           'dismiss'} (anyone who may change parts) -> {applied, errors, parts}
+    Applying here or in OMG's own review clears it in both - it's the same check.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        data, error = omg_call("get", "/api/parts/corsa/review/", params={"inventree": pk})
+        if error:
+            return Response({"parts": [], "can_apply": False, "error": error})
+        return Response({"parts": (data or {}).get("parts") or [], "can_apply": _can_edit(request.user), "error": None})
+
+    def post(self, request, pk):
+        if not _can_edit(request.user):
+            return Response({"detail": "You don't have permission to change parts."}, status=status.HTTP_403_FORBIDDEN)
+        check = request.data.get("check")
+        body = {"action": "dismiss"} if request.data.get("action") == "dismiss" else \
+            {"action": "apply", "keys": request.data.get("keys") or []}
+        data, error = omg_call("post", f"/api/parts/corsa/review/{int(check or 0)}/", body, timeout=120)
+        if error:
+            return Response({"detail": error}, status=status.HTTP_400_BAD_REQUEST)
+        again, _error = omg_call("get", "/api/parts/corsa/review/", params={"inventree": pk})
+        return Response({**(data or {}), "parts": (again or {}).get("parts") or []})
+
+
 class CavitySetupView(APIView):
     """GET/POST /plugin/omg-harness-import/cavity-setup/<pk>/ - see module docstring."""
     permission_classes = [IsAuthenticated]

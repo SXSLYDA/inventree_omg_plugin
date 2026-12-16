@@ -279,7 +279,8 @@ class OmgHarnessImportPlugin(AppMixin, UrlsMixin, SettingsMixin, UserInterfaceMi
                            "(OMG's Part Data Check).",
             "icon": "ti:package-import:outline",
             "source": self.plugin_static_file("PendingPartsPanel.js:RenderOMGPartsDashboardItem"),
-            "options": {"width": 6, "height": 8},
+            # its tabs scroll inside the tile (PendingPartsPanel.tsx) - taller so Fill & relate has room
+            "options": {"width": 6, "height": 12},
         }]
 
     def get_ui_panels(self, request, context: dict, **kwargs):

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Card, Checkbox, Collapse, Divider, Group, Image, Loader,
-    Modal, MultiSelect, NumberInput, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Tabs, Text, TextInput,
+    Modal, MultiSelect, NumberInput, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, TextInput,
     ThemeIcon, Title, Tooltip, UnstyledButton,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
@@ -189,6 +189,92 @@ interface PartCheckState {
 
 // OMG's Part Data Check for this part - a badge, its problems in a popover
 // recheck: bumped by the panel (its reload button, a save) - the part is checked again
+// ===== What OMG's Corsa Technic check found for this part (checked automatically as parts come in) =====
+// The same review as OMG's Component Settings: fills and parts that go with a housing ticked, differences not.
+interface CorsaChange { key: string; label: string; now: string; corsa: string; kind: 'fill' | 'differs' | 'related'; url?: string }
+interface CorsaReview { id: number; part_number: string; corsa_code: string; corsa_url: string; name_at_corsa: string;
+    changes: CorsaChange[] }
+
+function CorsaReviewBox({ context, partId, onApplied }: { context: InvenTreePluginContext; partId: number; onApplied: () => void }) {
+    const [review, setReview] = useState<CorsaReview | null>(null);
+    const [canApply, setCanApply] = useState(false);
+    const [ticked, setTicked] = useState<Set<string>>(new Set());
+    const [busy, setBusy] = useState('');
+    const [errors, setErrors] = useState<string[]>([]);
+    const take = (data: { parts?: CorsaReview[]; can_apply?: boolean }) => {
+        const r = (data.parts || [])[0] || null;
+        setReview(r);
+        setCanApply(!!data.can_apply);
+        setTicked(new Set((r?.changes || []).filter((c) => c.kind !== 'differs').map((c) => c.key)));
+    };
+    useEffect(() => {
+        context.api.get(`${PLUGIN}/corsa-review/${partId}/`).then((r) => take(r.data)).catch(() => setReview(null));
+    }, [context.api, partId]);
+    if (!review || !review.changes.length) return null;
+    const act = async (action: 'apply' | 'dismiss') => {
+        setBusy(action);
+        setErrors([]);
+        try {
+            const r = (await context.api.post(`${PLUGIN}/corsa-review/${partId}/`,
+                { check: review.id, action, keys: [...ticked] }, LONG)).data;
+            take(r);
+            setErrors(r.errors || []);
+            if (action === 'apply' && (r.applied || []).length) {
+                notifications.show({ color: 'green', title: TITLE, message: `From Corsa Technic: ${r.applied.join(', ')}.` });
+                onApplied();
+            }
+        } catch (error: any) {
+            setErrors([apiError(error, "Couldn't apply it.")]);
+        } finally {
+            setBusy('');
+        }
+    };
+    const show = (c: CorsaChange, v: string) => (c.url && (c.key === 'picture' || c.key === 'pinout') && v === c.corsa
+        ? <Anchor href={c.url} target="_blank" size="xs"><Image src={c.url} h={40} w="auto" fit="contain" alt="" /></Anchor>
+        : <Text size="xs" c={v ? undefined : 'dimmed'}>{v || 'empty'}</Text>);
+    const fills = review.changes.filter((c) => c.kind === 'fill').length;
+    const goes = review.changes.filter((c) => c.kind === 'related').length;
+    const differs = review.changes.length - fills - goes;
+    return (
+        <Alert color="indigo" variant="light" p="sm" title={<Group gap={6}>
+            <Text size="sm" fw={600}>Corsa Technic has {review.changes.length} thing{review.changes.length === 1 ? '' : 's'} for this part</Text>
+            {fills > 0 && <Badge size="xs" color="green" variant="light">{fills} to fill</Badge>}
+            {goes > 0 && <Badge size="xs" color="indigo" variant="light">{goes} to go with it</Badge>}
+            {differs > 0 && <Badge size="xs" color="orange" variant="light">{differs} different</Badge>}
+        </Group>}>
+            <Text size="xs" c="dimmed" mb={6}>Their {review.corsa_code} - {review.name_at_corsa}{review.corsa_url
+                && <> · <Anchor href={review.corsa_url} target="_blank" size="xs">their page</Anchor></>}. Nothing changes until you apply it -
+                here or in OMG's review (Component Settings), it's the same.</Text>
+            <Table withTableBorder verticalSpacing={2} fz="xs">
+                <Table.Tbody>
+                    {review.changes.map((c) => (
+                        <Table.Tr key={c.key} bg={c.kind === 'differs' ? 'var(--mantine-color-orange-0)' : undefined}>
+                            <Table.Td w={28}><Checkbox size="xs" checked={ticked.has(c.key)} disabled={!canApply}
+                                aria-label={c.label} onChange={() => setTicked((old) => {
+                                    const next = new Set(old);
+                                    next.has(c.key) ? next.delete(c.key) : next.add(c.key);
+                                    return next;
+                                })} /></Table.Td>
+                            <Table.Td w="28%">{c.label}{c.kind === 'differs' && <Badge ml={4} size="xs" color="orange" variant="light">different</Badge>}</Table.Td>
+                            <Table.Td w="30%">{c.kind === 'related' ? <Text size="xs" c="dimmed">-</Text> : show(c, c.now)}</Table.Td>
+                            <Table.Td>{show(c, c.corsa)}</Table.Td>
+                        </Table.Tr>
+                    ))}
+                </Table.Tbody>
+            </Table>
+            {errors.map((e) => <Text key={e} size="xs" c="red" mt={4}>{e}</Text>)}
+            {canApply && (
+                <Group justify="flex-end" mt="xs" gap="xs">
+                    <Button size="compact-xs" variant="default" loading={busy === 'dismiss'} disabled={!!busy}
+                        onClick={() => act('dismiss')}>Not this part</Button>
+                    <Button size="compact-xs" loading={busy === 'apply'} disabled={!!busy || !ticked.size}
+                        onClick={() => act('apply')}>Apply {ticked.size} ticked</Button>
+                </Group>
+            )}
+        </Alert>
+    );
+}
+
 function DataCheckBadge({ context, partId, recheck }: { context: InvenTreePluginContext; partId: number; recheck: number }) {
     const [stored, setStored] = useState<PartCheckState | null>(null);
     const load = useCallback(async (refresh = false) => {
@@ -1021,7 +1107,8 @@ const SEALING_LABELS: Record<string, string> = { none: 'None', mat: 'Mat', indiv
 const splitSeries = (value: string) => [...new Set((value || '').split(/[,|+]/).map((s) => s.trim()).filter(Boolean))];
 const rowsOf = (data: CavityState): CavityRow[] => (data.rows || []).map((r) => ({ cavities: r.cavities, series: r.series,
     sealing: r.sealing, max_od: r.max_od == null ? '' : String(r.max_od), blank: r.blank || '', contact: r.contact || '',
-    seal: r.seal || '', takes: r.takes || '', problems: r.problems }));
+    // pins / sockets / either: every range says it - one not said yet starts with what the part number says
+    seal: r.seal || '', takes: r.takes || (r.solder ? '' : data.takes_default || ''), problems: r.problems }));
 const rowKey = (r: CavityRow) => [r.cavities, r.series, r.sealing, r.max_od, r.blank, r.contact, r.seal, r.takes].join('|');
 // a contact's kind: its own Pin or Socket, else a Deutsch number (0460 / 1060 pin, 0462 / 1062 socket); '' unknown
 const contactKind = (p: PartInfo) => {
@@ -1225,12 +1312,13 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
         if (current && !data.some((d) => nameKey(d.value) === nameKey(current))) data.push({ value: current, label: `${current} (not related)` });
         return data.filter((d, i) => data.findIndex((x) => x.value === d.value) === i);
     };
+    const unsaid = rows.filter((r) => !isSolder(r) && r.series.trim() && !r.takes);
     const preview = rows.filter((r) => r.cavities.trim() && r.series.trim())
         .map((r) => `${r.cavities.trim()}: ${[r.series.split(/[,|+]/).map((x) => x.trim()).filter(Boolean)
             .map((x) => (x.includes('/') ? `"${x}"` : x)).join(', '), r.sealing || 'none', ...(r.max_od.trim() ? [`maxod ${r.max_od.trim()}`] : []),
             ...(r.blank ? [`blank ${r.blank}`] : []), ...(r.contact ? [`contact ${r.contact}`] : []),
             ...(r.seal && r.sealing === 'individual' ? [`seal ${r.seal}`] : []),
-            ...(r.takes ? [r.takes === 'pin' ? 'pins' : 'sockets'] : [])].join(' / ')}`).join('; ');
+            ...(r.takes ? [r.takes === 'pin' ? 'pins' : r.takes === 'socket' ? 'sockets' : 'either'] : [])].join(' / ')}`).join('; ');
 
     return (
         <Stack gap="lg">
@@ -1257,7 +1345,7 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
             <Stack gap="xs">
                 {rows.map((row, i) => {
                     const listed = splitSeries(row.series);
-                    const takes = row.takes || state.takes_default || '';
+                    const takes = row.takes === 'either' ? '' : row.takes;
                     const contacts = relatedOfSeries(listed, 'Contact').filter((p) => !takes || [takes, ''].includes(contactKind(p)));
                     const seals = relatedOfSeries(listed, 'Seal');
                     const blanks = relatedOfSeries(listed.slice(0, 1), 'Blank');
@@ -1302,10 +1390,11 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
                                         description="Largest insulation OD - blank if unknown"
                                         disabled={!state.can_edit} onChange={(e) => setRow(i, { max_od: e.currentTarget.value })} />
                                     {!isSolder(row) && (
-                                        <Select size="xs" label="Takes" description="Pins or sockets - a housing with both says it per range"
-                                            data={[{ value: '', label: state.takes_default ? `${state.takes_default === 'pin' ? 'Pins' : 'Sockets'} (part number)` : 'Any' },
-                                                { value: 'pin', label: 'Pins' }, { value: 'socket', label: 'Sockets' }]}
-                                            value={row.takes || ''} allowDeselect={false} disabled={!state.can_edit}
+                                        <Select size="xs" label="Takes" withAsterisk description="Pins, sockets or none - a housing with both says it per range"
+                                            data={[{ value: 'pin', label: 'Pins' }, { value: 'socket', label: 'Sockets' },
+                                                { value: 'either', label: 'None - either fits' }]}
+                                            value={row.takes || null} placeholder="Pick one" allowDeselect={false} disabled={!state.can_edit}
+                                            error={!row.takes && row.series.trim() ? 'Pick pins, sockets or none' : undefined}
                                             onChange={(v) => setRow(i, { takes: v || '' })} aria-label={`Range ${i + 1} takes`} />
                                     )}
                                     {!isSolder(row) && contacts.length > 1 && (
@@ -1349,7 +1438,7 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
                 })}
                 {state.can_edit && (
                     <Button size="xs" variant="subtle" leftSection={<IconPlus size={14} />} w="fit-content"
-                        onClick={() => setRows((old) => [...old, { cavities: '', series: '', sealing: 'none', max_od: '', blank: '', contact: '', seal: '', takes: '' }])}>
+                        onClick={() => setRows((old) => [...old, { cavities: '', series: '', sealing: 'none', max_od: '', blank: '', contact: '', seal: '', takes: state.takes_default || '' }])}>
                         {rows.length ? 'Add another range (e.g. A-D: DT-8)' : 'Add the cavities (e.g. 1-12: DT-16)'}</Button>
                 )}
                 {preview && <Text size="xs" c="dimmed">Cavity Map: {preview}</Text>}
@@ -1384,7 +1473,8 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
                 );
             })}
 
-            <SaveBar count={changes} saving={saving} disabled={!state.can_edit || !state.map_template_exists}
+            {unsaid.length > 0 && <Text size="xs" c="red">Pick pins, sockets or none for cavities {unsaid.map((r) => r.cavities || '?').join('; ')} before saving.</Text>}
+            <SaveBar count={changes} saving={saving} disabled={!state.can_edit || !state.map_template_exists || unsaid.length > 0}
                 onSave={save} onDiscard={() => apply(state)} />
         </Stack>
     );
@@ -1716,6 +1806,7 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
     return (
         <Stack gap="md">
             {typeModal}
+            <CorsaReviewBox context={context} partId={partId} onApplied={reloadQuiet} />
             <Group justify="space-between" align="flex-start" wrap="nowrap">
                 <Group gap="md" wrap="nowrap" align="flex-start">
                     <ThemeIcon size={50} radius="md" variant="light" color={missing.length || !savedType ? 'orange' : 'indigo'}>

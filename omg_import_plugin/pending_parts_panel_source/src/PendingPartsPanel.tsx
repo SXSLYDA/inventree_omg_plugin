@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Accordion, ActionIcon, Alert, Anchor, Badge, Button, Checkbox, Divider, Group, Loader, Stack, Table, Tabs, Text, Tooltip } from '@mantine/core';
+import { Accordion, ActionIcon, Alert, Anchor, Badge, Button, Checkbox, Group, Loader, SegmentedControl, Stack, Table, Tabs, Text, Tooltip } from '@mantine/core';
 import { IconInfoCircle, IconRefresh } from '@tabler/icons-react';
 
 import { checkPluginVersion, type InvenTreePluginContext } from '@inventreedb/ui';
@@ -436,7 +436,7 @@ function AutoFill({ context, onFilled }: { context: InvenTreePluginContext; onFi
             </Group>
             {error && <Alert color="red">{error}</Alert>}
             {result && (
-                <Alert color={result.errors.length ? 'orange' : 'green'} p="xs">
+                <Alert color={result.errors.length ? 'orange' : 'green'} p="xs" withCloseButton onClose={() => setResult(null)}>
                     <Text size="xs" fw={600}>
                         {result.written} values set on {result.parts} parts
                         {result.errors.length > 0 && ` - ${result.errors.length} refused`}.
@@ -474,7 +474,7 @@ function AutoFill({ context, onFilled }: { context: InvenTreePluginContext; onFi
                 <Alert color="yellow">No InvenTree template yet for {preview.missing_templates.join(', ')} - those
                     values will be skipped (OMG's Component Settings page, Part parameters, can create the templates).</Alert>
             )}
-            <div style={{ maxHeight: 340, overflowY: 'auto' }}>
+            <div>
                 <Stack gap="sm">
                     {Object.entries(byType).sort((a, b) => b[1].length - a[1].length).map(([ctype, group]) => {
                         const all = group.every((i) => picked.has(i.part.pk));
@@ -553,8 +553,7 @@ function RelateBySeries({ context, refreshKey = 0 }: { context: InvenTreePluginC
             const response = await context.api.get(RELATE_URL, { timeout: READ_TIMEOUT_MS });
             if (response.data.error) throw new Error(response.data.error);
             setPreview(response.data);
-            // contacts whose pin / socket can't be told start unticked - a person decides
-            setPicked(new Set((response.data.items || []).flatMap((i: RelateItem) => i.add.filter((p) => !p.unsure).map((p) => pairKey(i.part.pk, p.pk)))));
+            setPicked(new Set());        // nothing ticked - you pick the parts that really go with each connector
         } catch (err) {
             setError(apiError(err, "Couldn't find the parts to relate."));
         } finally {
@@ -595,7 +594,7 @@ function RelateBySeries({ context, refreshKey = 0 }: { context: InvenTreePluginC
             <Stack gap="xs">
                 <Group gap={6} wrap="nowrap">
                     <Text size="sm">Relate each connector to the contacts and blanks of the series in its Cavity Map.</Text>
-                    <Help text={'A connector mapped "1-12: DT-16" is offered every part whose Contact Series is DT-16 that it isn\'t related to yet. Pins and sockets don\'t swap: a connector takes what its Cavity Map ranges say (pins / sockets - a Sure Seal can take both), else P housings (DT04, HDP24...P) and Receptacles get pins, S housings (DT06, ...S) and Plugs get sockets; a contact is what its own Pin or Socket says, else its number (0460 / 1060 pin, 0462 / 1062 socket). A contact or connector whose pin / socket can\'t be told is offered unticked. Junctions, splice and resistor plugs (DT...-P007, -P021, -PP01, -EP10 ...) are left out. Nothing is un-related - you see everything before it\'s saved.'} />
+                    <Help text={'A connector mapped "1-12: DT-16" is offered every part whose Contact Series is DT-16 that it isn\'t related to yet. Pins and sockets don\'t swap: a connector takes what its Cavity Map ranges say (pins / sockets - a Sure Seal can take both), else P housings (DT04, HDP24...P) and Receptacles get pins, S housings (DT06, ...S) and Plugs get sockets; a contact is what its own Pin or Socket says, else its number (0460 / 1060 pin, 0462 / 1062 socket). Nothing is ticked to start with - tick what really fits; a contact whose pin / socket can\'t be told is marked "pin or socket?". Junctions, splice and resistor plugs (DT...-P007, -P021, -PP01, -EP10 ...) are left out. Nothing is un-related - you see everything before it\'s saved.'} />
                 </Group>
                 {error && <Alert color="red">{error}</Alert>}
                 <Group><Button size="xs" onClick={load} loading={loading}>Find parts to relate</Button></Group>
@@ -607,13 +606,13 @@ function RelateBySeries({ context, refreshKey = 0 }: { context: InvenTreePluginC
         <Stack gap="xs">
             <Group justify="space-between">
                 <Text size="xs" c="dimmed">
-                    {items.length} of {preview.connectors_checked} mapped connectors are missing parts of their series - untick anything that doesn't fit.
+                    {items.length} of {preview.connectors_checked} mapped connectors are missing parts of their series - tick the ones that really fit (nothing is ticked to start).
                 </Text>
                 <Tooltip label="Look again"><ActionIcon variant="subtle" onClick={load} loading={loading}><IconRefresh size={16} /></ActionIcon></Tooltip>
             </Group>
             {error && <Alert color="red">{error}</Alert>}
             {result && (
-                <Alert color="green" p="xs">
+                <Alert color="green" p="xs" withCloseButton onClose={() => setResult(null)}>
                     <Text size="xs" fw={600}>{result.related} parts related to {result.connectors} connectors - OMG has been told.</Text>
                 </Alert>
             )}
@@ -621,7 +620,7 @@ function RelateBySeries({ context, refreshKey = 0 }: { context: InvenTreePluginC
                 <Text size="xs" c="dimmed">Left for you (junction / splice / resistor plugs): {preview.skipped.slice(0, 10).join(', ')}
                     {preview.skipped.length > 10 && ` and ${preview.skipped.length - 10} more`}</Text>
             )}
-            <div style={{ maxHeight: 340, overflowY: 'auto' }}>
+            <div>
                 <Table withTableBorder verticalSpacing={2}>
                     <Table.Tbody>
                         {items.map((i) => {
@@ -738,17 +737,14 @@ function NotInOmg({ context, onCount }: { context: InvenTreePluginContext; onCou
 // Socket the fill sets - then relate (it looks again by itself after a fill is saved)
 function FillAndRelate({ context }: { context: InvenTreePluginContext }) {
     const [filled, setFilled] = useState(0);
+    const [step, setStep] = useState('fill');
+    // one step at a time - each gets the whole height (both kept open, so nothing is lost switching)
     return (
-        <Stack gap="md">
-            <Stack gap={4}>
-                <Text size="sm" fw={600}>1. Fill in parameters</Text>
-                <AutoFill context={context} onFilled={() => setFilled((n) => n + 1)} />
-            </Stack>
-            <Divider />
-            <Stack gap={4}>
-                <Text size="sm" fw={600}>2. Relate by series</Text>
-                <RelateBySeries context={context} refreshKey={filled} />
-            </Stack>
+        <Stack gap="xs">
+            <SegmentedControl size="xs" value={step} onChange={setStep}
+                data={[{ value: 'fill', label: '1. Fill in parameters' }, { value: 'relate', label: '2. Relate by series' }]} />
+            <div hidden={step !== 'fill'}><AutoFill context={context} onFilled={() => setFilled((n) => n + 1)} /></div>
+            <div hidden={step !== 'relate'}><RelateBySeries context={context} refreshKey={filled} /></div>
         </Stack>
     );
 }
@@ -758,9 +754,11 @@ function OMGPartsItem({ context }: { context: InvenTreePluginContext }) {
     const [problems, setProblems] = useState<number | null>(null);
     const [waiting, setWaiting] = useState<number | null>(null);
     return (
-        <Stack gap="xs">
+        // the dashboard tile is a fixed height: the tab's content scrolls inside it, so a message never pushes the
+        // list out of reach
+        <Stack gap="xs" style={{ height: '100%', minHeight: 0 }}>
             <Text size="sm" fw={600} c={context.theme.primaryColor}>OMG Parts</Text>
-            <Tabs defaultValue="pending">
+            <Tabs defaultValue="pending" style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
                 <Tabs.List>
                     <Tabs.Tab value="pending" rightSection={pending ? <Badge size="xs" color="blue">{pending}</Badge> : null}>
                         From Mouser
@@ -773,10 +771,10 @@ function OMGPartsItem({ context }: { context: InvenTreePluginContext }) {
                         Not in OMG
                     </Tabs.Tab>
                 </Tabs.List>
-                <Tabs.Panel value="pending" pt="xs"><PendingPartsItem context={context} onCount={setPending} /></Tabs.Panel>
-                <Tabs.Panel value="setup" pt="xs"><NeedsSetup context={context} onCount={setProblems} /></Tabs.Panel>
-                <Tabs.Panel value="fill" pt="xs"><FillAndRelate context={context} /></Tabs.Panel>
-                <Tabs.Panel value="sync" pt="xs"><NotInOmg context={context} onCount={setWaiting} /></Tabs.Panel>
+                <Tabs.Panel value="pending" pt="xs" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}><PendingPartsItem context={context} onCount={setPending} /></Tabs.Panel>
+                <Tabs.Panel value="setup" pt="xs" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}><NeedsSetup context={context} onCount={setProblems} /></Tabs.Panel>
+                <Tabs.Panel value="fill" pt="xs" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}><FillAndRelate context={context} /></Tabs.Panel>
+                <Tabs.Panel value="sync" pt="xs" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}><NotInOmg context={context} onCount={setWaiting} /></Tabs.Panel>
             </Tabs>
         </Stack>
     );
