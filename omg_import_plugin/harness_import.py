@@ -237,14 +237,6 @@ def _flag_sub_harness(batch, link_id, part_no, message):
     )
 
 
-def _flag_connector_part_issue(batch, part, message):
-    """Not tied to one OMG connector instance — a configuration gap on the InvenTree part itself."""
-    UnresolvedImportItem.objects.create(
-        batch=batch, part_number=part.name or part.IPN or str(part.pk), quantity=0,
-        reason=UnresolvedImportItem.Reason.NOT_FOUND, notes=message,
-    )
-
-
 def _connector_pin_data(c):
     """
     (terminal_only, used_pin_ids, pin_specs) for one OMG connector row,
@@ -259,17 +251,6 @@ def _connector_pin_data(c):
     if c.get("terminal_only"):
         return True, [], []
     return False, list(c.get("used_pin_ids", [])), list(c.get("pin_specs", []))
-
-
-def _labels_text(labels, limit=12):
-    """'EARTH 1, EARTH 2, ... EARTH 9' - every connector, naturally sorted, de-duplicated."""
-    import re
-    def key(label):
-        return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", label or "")]
-    unique = sorted({l for l in labels if l}, key=key)
-    if len(unique) > limit:
-        return ", ".join(unique[:limit]) + f" and {len(unique) - limit} more"
-    return ", ".join(unique)
 
 
 def _apply_omg_part_logic(batch, part_logic, bom_totals):

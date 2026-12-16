@@ -6,6 +6,10 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
+## 0.6.37 — 2026-12-16
+
+- **Clean-up**: unused code removed (`is_accessory_part`, `find_parts_by_parameter_native`, `_flag_connector_part_issue`, `_labels_text` and an unused import in reconciliation). No behaviour change, no panel change, no migration.
+
 ## 0.6.36 — 2026-12-16
 
 - **What a part number says comes from OMG's library**: OMG Setup > Cavities' pre-fill and Relate by series ask OMG what a housing's part number takes (pins / sockets) instead of the plugin's own copy of the Deutsch rule - OMG's part-number patterns, the company's own before global ones (DT / DTM / DTP / DTHD, Amphenol AT, DRC, AEC, HD, HDP seeded; add your own families, e.g. MS / MIL, on OMG's Library page). One call for every connector in Relate by series. Needs OMG v218.

@@ -48,9 +48,3 @@ def set_part_parameter(part, param_name, value, description=""):
         template = ParameterTemplate.objects.create(name=param_name, description=description)
     Parameter.objects.update_or_create(**part_parameter_lookup(part, template), defaults={"data": str(value)})
 
-
-def find_parts_by_parameter_native(template_name, value):
-    """Part pks with parameter template_name = value (both case-insensitive)."""
-    from common.models import Parameter
-    return set(Parameter.objects.filter(template__name__iexact=template_name, data__iexact=str(value),
-                                        model_type=_part_content_type()).values_list("model_id", flat=True))

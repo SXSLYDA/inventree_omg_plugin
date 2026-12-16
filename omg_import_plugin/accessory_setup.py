@@ -20,7 +20,6 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .inventree_native_lookup import get_part_parameter_str
 from .part_setup import (_can_edit, _get_part, _plugin, _role_template, _set_parameter, _template, add_thumbnails,
                          omg_call, omg_part_config)
 
@@ -126,10 +125,3 @@ def _with_thumbnails(state):
                    + list(state.get("connectors") or []))
     return state
 
-
-def is_accessory_part(part, config):
-    """Component Type is one of OMG's accessory kinds (Lock, Boot... - from OMG's part profiles)."""
-    config = config or {}
-    name = ((config.get("roles") or {}).get("part.component_type") or {}).get("template") or "Component Type"
-    value = (get_part_parameter_str(part, name) or "").strip().lower()
-    return bool(value) and value in {t.lower() for t in config.get("accessory_types") or []}

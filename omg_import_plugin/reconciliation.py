@@ -36,8 +36,6 @@ from django.conf import settings
 
 import requests
 
-from .models import UnresolvedImportItem
-
 logger = logging.getLogger(__name__)
 
 
