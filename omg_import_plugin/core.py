@@ -205,7 +205,9 @@ class OmgHarnessImportPlugin(AppMixin, UrlsMixin, SettingsMixin, UserInterfaceMi
         from .gauge_autofill import parameter_events, process_gauge_event
         from .omg_refresh import process_refresh_event
         if event in parameter_events():
+            from .key_tidy import process_key_event
             process_gauge_event(self, event, **kwargs)
+            process_key_event(self, event, **kwargs)     # "coded 1" typed in InvenTree saved as "1", like OMG
         process_refresh_event(event, **kwargs)      # OMG re-reads the changed part
 
     # --- ValidationMixin: gauge values (gauge_autofill.validate_gauge_value) ---

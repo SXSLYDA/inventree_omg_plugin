@@ -6,7 +6,7 @@ InvenTree needed. From the plugin repo root:
 """
 import unittest
 
-from .mouser_parameters import guess_component_type, harness_listing, omg_parameters, omg_values
+from .mouser_parameters import clean_key, guess_component_type, harness_listing, omg_parameters, omg_values
 
 CONFIG = {
     'roles': {r: {'template': t} for r, t in {
@@ -205,3 +205,17 @@ class KeyTests(unittest.TestCase):
         values = omg_values({'mpn': 'W2PB', 'description': 'Lock, DT, 2 way recept., B key', 'attributes': {}}, 'Lock')
         self.assertEqual(values['connector.key'], 'B')
         self.assertNotIn('connector.key', omg_values({'mpn': 'W2PB', 'description': 'x', 'attributes': {}}, 'Seal'))
+
+
+class CleanKeyTests(unittest.TestCase):
+    """A key kept as the key itself, upper case - OMG's connector_keys.clean, the same rule."""
+
+    def test_spellings(self):
+        for same in ('1', 'Coded 1', 'coded-1', '1 coded', 'Code 1', 'Key 1', 'Position 1', '-1'):
+            self.assertEqual(clean_key(same), '1', same)
+        for same in ('a', 'Key A', 'A-coded', 'keyed a'):
+            self.assertEqual(clean_key(same), 'A', same)
+        self.assertEqual(clean_key('J 1939'), 'J1939')
+        for none in ('', 'None', 'No key', 'n/a', '-', 'Uncoded', 'Not keyed'):
+            self.assertEqual(clean_key(none), '', none)
+

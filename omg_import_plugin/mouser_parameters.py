@@ -259,6 +259,19 @@ _LOCK_VARIANTS = [(re.compile(r'-P012\b', re.I), 'Enhanced seal'), (re.compile(r
                   (re.compile(r'-SDT-24V\b', re.I), 'LED 24V')]
 
 
+# a key as it's kept everywhere (OMG's connector_keys.clean - the same rule): only the key itself, upper case -
+# "Coded 1" / "coding-1" / "Key 1" -> "1", "a" / "A-coded" -> "A", "J 1939" -> "J1939"; no key however written -> ''
+NO_KEY = {'', 'NONE', 'NO', 'NOKEY', 'NA', 'NOTKEYED', 'UNKEYED', 'NOCODE', 'NOCODING', 'NOTCODED', 'UNCODED'}
+_KEY_WORDS = re.compile(r'\b(key(ed|ing)?|cod(e|ed|ing)|pos(ition)?)\b', re.I)
+
+
+def clean_key(value):
+    """The key as OMG and InvenTree keep it ('' = no key)."""
+    if norm(value) in NO_KEY:
+        return ''
+    return norm(_KEY_WORDS.sub(' ', str(value or '')))
+
+
 def key_from_part_number(name):
     """{'connector.key', 'connector.variant'} that a Deutsch housing's or wedgelock's part number says (only those)."""
     text = str(name or '').strip()

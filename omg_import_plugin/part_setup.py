@@ -294,6 +294,10 @@ def save_part_setup(part, config, component_type, values):
         elif awg and not mm2:
             cleaned["wire.gauge_mm2"] = mm2_for_awg(awg, table) or ""
 
+    if "connector.key" in cleaned:      # kept as the key itself, upper case - "Coded 1" saved as "1"
+        from .mouser_parameters import clean_key
+        cleaned["connector.key"] = clean_key(cleaned["connector.key"])
+
     templates = {}
     for role, value in cleaned.items():
         template = _template(_role_template(config, role))

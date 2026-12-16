@@ -6,6 +6,11 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
+## 0.6.32 — 2026-12-16
+
+- **Junction port names and keys kept one way** (OMG Setup > Details, Junction): a port named "a" is "A" (typed in lower case, it shows upper case), its pins in Inside connections likewise ("a1" is A1), and a port's key is the key itself ("Key coded b" is B), as OMG keeps them. Panel change - build without `-SkipBuild`.
+- **Keys saved as the key itself, upper case** (OMG Setup, Mouser fill and InvenTree's own Parameters tab): a Key typed "coded 1", "Key a" or "A-coded" is saved as "1" / "A", the same as OMG keeps it, so InvenTree and OMG show the same; "None", "n/a", "Uncoded" take the Key off (no key). OMG Setup tidies it on Save; a Key edited straight on InvenTree's Parameters tab is tidied by the parameter-saved event (needs event integration and the background worker, like the gauge auto-fill). `mouser_parameters.clean_key` (OMG's `connector_keys.clean` rule), `key_tidy.py`. Existing keys: OMG v211's Part Data Check "Key not written as the key itself" - Tidy them. No migration. Tests in `test_mouser_parameters.py`.
+
 ## 0.6.31 — 2026-12-16
 
 - **Junction ports pick their series from your Connector Series list** (OMG Setup > Details, Junction): the Series on each port was free text, so "DTM" or "Deutsch DTM" might not match the connectors that plug in. It's now a dropdown of your Connector Series list (the + beside it adds a new one and puts it on that port); a series already saved that isn't in the list is shown in red until you pick one.

@@ -537,21 +537,27 @@ let jCircuitId = 0;
 const jCircuit = (pins: Record<string, string> = {}): JCircuit => ({ id: ++jCircuitId, pins });
 const portWays = (p: JPort) => parseInt(p.ways, 10) || 0;
 
+// a key as OMG keeps it (connector_keys.clean): the key itself, upper case - "coded 1" -> "1"; no key -> ''
+const NO_KEY = new Set(['', 'NONE', 'NO', 'NOKEY', 'NA', 'NOTKEYED', 'UNKEYED', 'NOCODE', 'NOCODING', 'NOTCODED', 'UNCODED']);
+const letters = (v: string) => (v || '').replace(/[^0-9A-Za-z]+/g, '').toUpperCase();
+const cleanKey = (v: string) => (NO_KEY.has(letters(v)) ? ''
+    : letters((v || '').replace(/\b(key(ed|ing)?|cod(e|ed|ing)|pos(ition)?)\b/gi, ' ')));
+
 function readPorts(text: string): JPort[] {
     const rows = (text || '').split(/[;\n]+/).map((e) => e.trim()).filter(Boolean).map((e) => {
         const [name, ...rest] = e.split(':');
         let spec = rest.join(':');
         const take = (re: RegExp) => { const m = spec.match(re); if (m) spec = spec.replace(m[0], ' '); return m; };
-        const key = take(/\bkey\s+(\S+)/i);
+        const key = take(/\bkey\s+((?:(?:coded|code|coding)[\s-]*)?\S+)/i);     // "Key B", "Key coded 1"
         const side = take(/\b(plug|receptacle|recept\.?)\b/i);
         const ways = take(/\b(\d{1,3})\s*(way|ways|pin|pins|pos)?\b/i);
-        return jPort({ name: name.trim(), series: spec.replace(/,/g, ' ').replace(/\s+/g, ' ').trim(), ways: ways ? ways[1] : '',
-            side: side ? (side[1].toLowerCase() === 'plug' ? 'Plug' : 'Receptacle') : '', key: key ? key[1].toUpperCase() : '' });
+        return jPort({ name: name.trim().toUpperCase(), series: spec.replace(/,/g, ' ').replace(/\s+/g, ' ').trim(), ways: ways ? ways[1] : '',
+            side: side ? (side[1].toLowerCase() === 'plug' ? 'Plug' : 'Receptacle') : '', key: key ? cleanKey(key[1]) : '' });
     });
     return rows.length ? rows : [jPort({ name: 'A' }), jPort({ name: 'B' }), jPort({ name: 'C' })];
 }
 const writePorts = (rows: JPort[]) => rows.filter((r) => r.name.trim()).map((r) =>
-    `${r.name.trim()}: ${[r.series.trim(), r.side, r.ways.trim(), r.key.trim() ? `Key ${r.key.trim().toUpperCase()}` : ''].filter(Boolean).join(' ')}`).join('; ');
+    `${r.name.trim().toUpperCase()}: ${[r.series.trim(), r.side, r.ways.trim(), cleanKey(r.key) ? `Key ${cleanKey(r.key)}` : ''].filter(Boolean).join(' ')}`).join('; ');
 
 // pin n on every port, for each pin the smallest port has
 const samePinCircuits = (ports: JPort[]) => {
@@ -571,7 +577,7 @@ function readLinks(text: string, ports: JPort[]): { circuits: JCircuit[]; other:
         let fits = true;
         for (const t of tokens) {
             const name = names.find((n) => t.toUpperCase().startsWith(n.toUpperCase()));
-            const pin = name ? t.slice(name.length).replace(/^[-.]/, '') : '';
+            const pin = name ? t.slice(name.length).replace(/^[-.]/, '').toUpperCase() : '';
             if (!name || !pin || pins[name]) { fits = false; break; }
             pins[name] = pin;
         }
@@ -682,7 +688,7 @@ function JunctionCard({ values, setValues, disabled, onProblems, series, newSeri
                 {ports.map((p, i) => (
                     <Group key={p.id} gap="xs" wrap="nowrap" align="flex-end">
                         <TextInput size="xs" w={56} label={i === 0 ? 'Port' : undefined} value={p.name} disabled={disabled}
-                            onChange={(e) => setPort(i, { name: e.currentTarget.value })} aria-label={`Port ${i + 1} name`} />
+                            onChange={(e) => setPort(i, { name: e.currentTarget.value.toUpperCase() })} aria-label={`Port ${i + 1} name`} />
                         {series.values.length ? (
                             <Select size="xs" w={170} label={i === 0 ? 'Series' : undefined} data={seriesData(p.series)} value={p.series || null}
                                 disabled={disabled} searchable onChange={(v) => setPort(i, { series: v || '' })}
@@ -703,7 +709,8 @@ function JunctionCard({ values, setValues, disabled, onProblems, series, newSeri
                         <TextInput size="xs" w={64} label={i === 0 ? 'Ways' : undefined} placeholder="3" value={p.ways} disabled={disabled}
                             onChange={(e) => setPort(i, { ways: e.currentTarget.value })} aria-label={`Port ${i + 1} ways`} />
                         <TextInput size="xs" w={64} label={i === 0 ? 'Key' : undefined} placeholder="none" value={p.key} disabled={disabled}
-                            onChange={(e) => setPort(i, { key: e.currentTarget.value })} aria-label={`Port ${i + 1} key`} />
+                            onChange={(e) => setPort(i, { key: e.currentTarget.value })} onBlur={() => setPort(i, { key: cleanKey(p.key) })}
+                            aria-label={`Port ${i + 1} key`} />
                         {ports.length > 2 && (
                             <ActionIcon variant="subtle" color="red" mb={2} disabled={disabled} aria-label={`Remove port ${p.name || i + 1}`}
                                 onClick={() => removePort(i)}><IconTrash size={16} /></ActionIcon>
