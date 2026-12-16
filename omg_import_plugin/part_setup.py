@@ -40,7 +40,7 @@ from rest_framework.views import APIView
 from .gauge_autofill import awg_for_mm2, mm2_for_awg, normalise_awg
 from .inventree_native_lookup import (_part_content_type, get_part_parameter_str, parameter_template,
                                       part_parameter_lookup)
-from .selection_lists import list_values, role_list, snap
+from .selection_lists import add_option, list_owner, list_values, role_list, snap
 from .selection_match import suggest
 
 logger = logging.getLogger("inventree")
@@ -207,6 +207,10 @@ def part_setup_state(part, config):
             # or several values per part) - offered, still free to type.
             "suggestions": list_values((role_list(config, role) or {}).get("list")) if template else [],
             "per_item": bool((role_list(config, role) or {}).get("per_item")),
+            # its list, and whether a new option can be added from the panel (one of your lists, not OMG's)
+            "list": (role_list(config, role) or {}).get("list") or "",
+            "addable": bool(template and (role_list(config, role) or {}).get("list")
+                            and list_owner(config, role_list(config, role)["list"]) == "yours"),
             "value": get_part_parameter_str(part, name) if template else None,
         }
     missing = []
@@ -355,7 +359,7 @@ def _part_info(part, config):
             "thumbnail": part_thumbnail(part),
             "component_type": (get_part_parameter_str(part, type_name) if type_name else None) or "",
             "series": series}
-    for role in ("contact.min_gauge", "contact.max_gauge", "seal.min_od", "seal.max_od"):
+    for role in ("contact.min_gauge", "contact.max_gauge", "contact.plating", "seal.min_od", "seal.max_od"):
         name = _role_template(config, role)
         if name:
             info[role] = get_part_parameter_str(part, name) or ""
@@ -434,13 +438,26 @@ def cavity_state(part, config, extra_series=None):
         series_keys.update(answers2.get("norm_series") or {})
     for p in related:
         p["series_key"] = series_keys.get(p["series"], "")
+    # several related parts fitting a range equally with nothing preferred: OMG says where (part_choices)
+    preferred_name = _role_template(config, "connector.preferred_parts")
+    preferred = (get_part_parameter_str(part, preferred_name) if preferred_name else None) or ""
+    asked, error = omg_rules(choices={"cavity_map": raw, "preferred": preferred, "parts": [
+        {"pk": p["pk"], "name": p["name"], "ipn": p["ipn"], "type": (p["component_type"] or "").lower(),
+         "series": p["series"], "min_gauge": p.get("contact.min_gauge"), "max_gauge": p.get("contact.max_gauge"),
+         "plating": p.get("contact.plating"), "min_od": p.get("seal.min_od"), "max_od": p.get("seal.max_od")}
+        for p in related if (p["component_type"] or "").lower() in ("contact", "blank", "seal")]})
+    choices = [] if error else ((asked or {}).get("choices") or [])
     return {
         "part": {"pk": part.pk, "name": part.name, "ipn": part.IPN or ""},
         "map_template": map_name,
         "map_template_exists": bool(map_name and _template(map_name)),
         "raw": raw,
-        "rows": [{k: r.get(k) for k in ("cavities", "series", "solder", "sealing", "max_od", "blank", "problems")}
-                 for r in rows],
+        "rows": [{k: r.get(k) for k in ("cavities", "series", "solder", "sealing", "max_od", "blank", "contact", "seal",
+                                         "problems")} for r in rows],
+        # the connector's Preferred Parts (the stars) and where a choice is still needed
+        "preferred": preferred,
+        "preferred_template_exists": bool(preferred_name and _template(preferred_name)),
+        "choices": choices,
         # every Blank, any series - a range can choose one that fits though made for another series
         "all_blanks": _all_blanks(config),
         "related": related,
@@ -489,8 +506,9 @@ def _snap_series(config, rows, solder=()):
     return out, errors
 
 
-def save_cavities(part, config, rows, related_add, related_remove):
-    """Write the Cavity Map parameter and add / remove related parts. Returns errors (list)."""
+def save_cavities(part, config, rows, related_add, related_remove, preferred=None):
+    """Write the Cavity Map parameter, the connector's Preferred Parts (preferred: [names] - None leaves it) and add /
+    remove related parts. Returns errors (list)."""
     from django.core.exceptions import ValidationError
     from part.models import Part, PartRelated
     rows = rows or []
@@ -537,6 +555,15 @@ def save_cavities(part, config, rows, related_add, related_remove):
     parsed, error = omg_rules(parse_cavity_map=text)
     if error:
         return [error]
+    preferred_template, preferred_text = None, None
+    if preferred is not None:
+        names = [str(n).strip() for n in (preferred if isinstance(preferred, list) else str(preferred).split(","))]
+        preferred_text = ", ".join(n for n in dict.fromkeys(names) if n)
+        preferred_template = _template(_role_template(config, "connector.preferred_parts"))
+        if preferred_template is None and preferred_text:
+            return [(f"No '{_role_template(config, 'connector.preferred_parts') or 'Preferred Parts'}' parameter template "
+                     f"in InvenTree - create it (OMG > Component Settings > Part parameters > Create missing templates) "
+                     f"and try again.")]
     cavity_count = len(parsed.get("cavities") or [])
     count_template = _template(_role_template(config, "connector.contact_count"))
     if count_template is None and cavity_count:
@@ -547,6 +574,8 @@ def save_cavities(part, config, rows, related_add, related_remove):
             _set_parameter(part, template, text)
             if count_template is not None:
                 _set_parameter(part, count_template, cavity_count or "")
+            if preferred_template is not None:
+                _set_parameter(part, preferred_template, preferred_text)
             current = {p.pk for p in _related_parts(part)}
             for pk in related_add or []:
                 if int(pk) not in current and int(pk) != part.pk:
@@ -606,6 +635,27 @@ class PartSetupView(APIView):
         return Response({"error": None, "saved": saved, "can_edit": True, **part_setup_state(part, config)})
 
 
+class ListOptionView(APIView):
+    """
+    POST /plugin/omg-harness-import/list-option/ {role, value, force?} - a new option for one of your selection lists
+    from a field in the OMG Setup panel (selection_lists.add_option). Anyone who may change parts. Answers
+    {value, added | did_you_mean, list, values}.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        if not _can_edit(request.user):
+            return Response({"detail": "You don't have permission to change parts."}, status=status.HTTP_403_FORBIDDEN)
+        config, error = omg_part_config(_plugin())
+        if error:
+            return Response({"detail": error}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            return Response(add_option(config, request.data.get("role") or "", request.data.get("value"),
+                                       force=bool(request.data.get("force"))))
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
 class CavitySetupView(APIView):
     """GET/POST /plugin/omg-harness-import/cavity-setup/<pk>/ - see module docstring."""
     permission_classes = [IsAuthenticated]
@@ -634,7 +684,8 @@ class CavitySetupView(APIView):
         if error:
             return Response({"detail": error}, status=status.HTTP_400_BAD_REQUEST)
         errors = save_cavities(part, config, request.data.get("rows") or [],
-                               request.data.get("related_add") or [], request.data.get("related_remove") or [])
+                               request.data.get("related_add") or [], request.data.get("related_remove") or [],
+                               preferred=request.data.get("preferred"))
         if errors:
             return Response({"detail": " ".join(errors), "errors": errors}, status=status.HTTP_400_BAD_REQUEST)
         state, error = cavity_state(part, config)

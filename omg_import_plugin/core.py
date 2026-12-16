@@ -164,13 +164,16 @@ class OmgHarnessImportPlugin(AppMixin, UrlsMixin, SettingsMixin, UserInterfaceMi
         mouser_parameters.py), offered first on the Parameters step of the
         Import from Supplier wizard. Nothing if OMG can't be reached.
         """
-        from .mouser_parameters import omg_parameters
+        from .mouser_parameters import omg_parameters, report_unmapped
         from .part_setup import omg_part_config
         from .selection_lists import lists_for_roles
         config, _error = omg_part_config(self)
         if not config:
             return []
-        return omg_parameters(data, config, lists=lists_for_roles(config))
+        unmapped = []
+        out = omg_parameters(data, config, lists=lists_for_roles(config), unmapped=unmapped)
+        report_unmapped(unmapped)          # listed on OMG's Component Settings > External mappings to map
+        return out
 
     def mouser_part_created(self, part, data, source):
         """

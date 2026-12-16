@@ -21,10 +21,11 @@ for the OMG Part Setup panel (which flags missing required values). Only
 the roles in the guessed Component Type's profile are filled, so a contact
 never gets wire parameters. Pure functions - no InvenTree imports.
 """
+import logging
 import re
 
 from .gauge_autofill import normalise_awg
-from .selection_match import join_items, split_items, suggest
+from .selection_match import join_items, norm, split_items, suggest
 
 # Component Type from the words in a Mouser listing (description + attribute
 # values), first match wins - most specific first.
@@ -291,7 +292,20 @@ def _to_list(value, values, per_item):
     return suggest(value, values) or ''
 
 
-def omg_parameters(data, config, component_type=None, lists=None):
+def _yours(role, config):
+    """True if the role's list is the company's own (its words theirs - supplier words mapped on OMG's
+    Component Settings > External mappings), not one of OMG's."""
+    return any(info.get('owner') == 'yours' and role in (info.get('roles') or [])
+               for info in (config.get('list_owners') or {}).values())
+
+
+def _mapped(role, value, config):
+    """The company's list value for a Mouser word (OMG's external mappings - saved there on purpose), or ''."""
+    maps = (config.get('external_mappings') or {}).get(role) or {}
+    return maps.get(norm(value), '') if maps else ''
+
+
+def omg_parameters(data, config, component_type=None, lists=None, unmapped=None):
     """
     [(template name, value)] for a Mouser result, using OMG's config
     (/api/parts/part-profiles/): only roles in the Component Type's profile,
@@ -299,6 +313,11 @@ def omg_parameters(data, config, component_type=None, lists=None):
     (a pending part's kind), else guessed from the listing. lists: {role:
     [values]} - OMG's selection lists (selection_lists.lists_for_roles);
     a value is matched to its list, and left out if nothing matches.
+    A list of the company's own (Connector Series, Contact Series...): the
+    company's mapping for Mouser's word first (OMG's External mappings),
+    else its own spelling in the list; a word that's neither is left out and,
+    given unmapped (a list), added to it ({role, external, example}) for
+    report_unmapped to list on OMG to map.
     """
     if not config:
         return []
@@ -317,12 +336,31 @@ def omg_parameters(data, config, component_type=None, lists=None):
             continue
         if role in (config.get('colour_roles') or []):
             value = colours.get(re.sub(r'[\s_/\-]+', '', value).upper(), value)
-        if lists and lists.get(role):
+        mine = _yours(role, config)
+        mapped = _mapped(role, value, config) if mine else ''
+        if mapped:
+            value = mapped
+        elif lists and lists.get(role):
             per_item = bool(((config.get('selection_lists') or {}).get(role) or {}).get('per_item'))
-            value = _to_list(value, lists[role], per_item)
-            if not value:
+            snapped = _to_list(value, lists[role], per_item)
+            if not snapped:
+                if mine and unmapped is not None:
+                    unmapped.append({'role': role, 'external': value, 'example': data.get('mpn') or ''})
                 continue
+            value = snapped
         template = ((config.get('roles') or {}).get(role) or {}).get('template')
         if template:
             out.append((template, value))
     return out
+
+
+def report_unmapped(words):
+    """Tell OMG the Mouser words that matched nothing in the company's own lists - listed on Component Settings >
+    External mappings to map once (then every Mouser fill uses it). Never stops an import: errors are ignored."""
+    if not words:
+        return
+    from .part_setup import omg_call
+    try:
+        omg_call("post", "/api/parts/external-mappings/seen/", {"source": "mouser", "words": words[:200]}, timeout=10)
+    except Exception:       # noqa: BLE001 - only a note for OMG's settings page
+        logging.getLogger(__name__).info("Couldn't tell OMG about %d unmapped Mouser words", len(words))

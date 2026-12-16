@@ -102,6 +102,42 @@ class SelectionListTests(unittest.TestCase):
         self.assertEqual(dict(omg_parameters(CONNECTOR, self.CONFIG))['Connector Series'], 'DT')
 
 
+class ExternalMappingTests(unittest.TestCase):
+    """The company's own lists: Mouser's word as OMG's External mappings say (saved there on purpose), else the
+    list's own spelling; a word that's neither is left out and reported to OMG to map."""
+    CONFIG = {**SelectionListTests.CONFIG,
+              'list_owners': {'Connector Series': {'owner': 'yours', 'roles': ['connector.series']},
+                              'Insulation Type': {'owner': 'omg', 'roles': ['wire.insulation']}},
+              'external_mappings': {'connector.series': {'DT': 'Deutsch DT'}}}
+
+    def test_mapping_first(self):
+        lists = {'connector.series': ['Deutsch DT', 'DT'], 'wire.insulation': ['TXL']}
+        self.assertEqual(dict(omg_parameters(CONNECTOR, self.CONFIG, lists=lists))['Connector Series'], 'Deutsch DT')
+
+    def test_unmapped_word_reported(self):
+        lists = {'connector.series': ['Deutsch DTM'], 'wire.insulation': ['GXL']}
+        unmapped = []
+        hd = {**CONNECTOR, 'mpn': 'HD16-5-16P', 'attributes': {'Series': 'HD'}}
+        self.assertNotIn('Connector Series', dict(omg_parameters(hd, self.CONFIG, lists=lists, unmapped=unmapped)))
+        omg_parameters(WIRE, self.CONFIG, lists=lists, unmapped=unmapped)      # OMG's own list - not reported
+        self.assertEqual(unmapped, [{'role': 'connector.series', 'external': 'HD', 'example': 'HD16-5-16P'}])
+
+    def test_report_never_raises(self):
+        import sys
+        import types
+        from unittest import mock
+
+        from . import mouser_parameters
+        call = mock.Mock(side_effect=RuntimeError('down'))
+        fake = types.ModuleType('part_setup')            # the real one needs InvenTree's Django
+        fake.omg_call = call
+        with mock.patch.dict(sys.modules, {f'{__package__}.part_setup': fake}):
+            mouser_parameters.report_unmapped([{'role': 'connector.series', 'external': 'HD'}])
+            mouser_parameters.report_unmapped([])
+        self.assertEqual(call.call_count, 1)
+        self.assertEqual(call.call_args[0][:2], ('post', '/api/parts/external-mappings/seen/'))
+
+
 class SnapTests(unittest.TestCase):
     """selection_lists.snap - what the Part Setup panel does to a typed value."""
 

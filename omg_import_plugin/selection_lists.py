@@ -12,7 +12,9 @@ config["selection_lists"] = {role: {"list": "Connector Series", "per_item": bool
     value against the list when a part parameter is saved.
 
 Also used to offer the lists in the OMG Part Setup panel, and to match
-Mouser values to them (mouser_parameters.omg_parameters).
+Mouser values to them (mouser_parameters.omg_parameters). add_option() puts a
+new option in one of your lists from the panel - "+ Add" on a field - so a new
+Connector Series doesn't mean a trip to OMG.
 """
 from .selection_match import join_items, norm, split_items, suggest
 
@@ -103,3 +105,58 @@ def validate_list_items(plugin, parameter, data):
             f"Not in the {meta['list']} list: {', '.join(hints)}. Use values from the list, separated by commas "
             f"(add new ones in OMG: Component Settings > Data quality > Selection Lists).")
     return None
+
+
+def list_owner(config, name):
+    """'omg' / 'yours' for a list by name (OMG's config["list_owners"]), or None."""
+    key = str(name or "").strip().lower()
+    for list_name, meta in ((config or {}).get("list_owners") or {}).items():
+        if list_name.strip().lower() == key:
+            return (meta or {}).get("owner")
+    return None
+
+
+def add_option(config, role, value, force=False):
+    """
+    A new option for one of your lists (Connector Series, Contact Series, Insulation...), from a field in the OMG
+    Setup panel - the same rules as OMG's selection_lists.add_option:
+      already there in any spelling ("dt" = "DT")   {'value': the list's spelling, 'added': False}
+      looks like one there ("Deutsch DT" -> "DT")   {'did_you_mean': 'DT', 'value': typed} - nothing added unless force
+      new                                           {'value', 'added': True}
+    Every answer has 'list' and 'values' (the list's active values afterwards). Raises ValueError for OMG's own lists
+    (their words are OMG's), a field with no list, a list not set up or locked, a blank value or several at once.
+    """
+    meta = role_list(config, role)
+    if not meta or not meta.get("list"):
+        raise ValueError("That field has no selection list.")
+    name = meta["list"]
+    if list_owner(config, name) == "omg":
+        raise ValueError(f"{name} is OMG's list - pick one of its values.")
+    value = " ".join(str(value or "").split())[:255]
+    if not value:
+        raise ValueError("Type the new option first.")
+    if meta.get("per_item") and len(split_items(value)) > 1:
+        raise ValueError("Add one option at a time - the part can still have several.")
+    from common.models import SelectionList, SelectionListEntry
+    lst = SelectionList.objects.filter(name__iexact=name).first()
+    if lst is None or not lst.active:
+        raise ValueError(f"There's no {name} list in InvenTree yet - set the lists up on OMG's Component Settings > "
+                         f"Selection Lists.")
+    if lst.locked:
+        raise ValueError(f"The {name} list is locked in InvenTree - unlock it to add options.")
+    active = list(lst.get_choices(active=True))
+    out = {"list": lst.name}
+    same = next((v for v in active if norm(v) == norm(value)), None)
+    if same:
+        return {**out, "value": same, "added": False, "values": active}
+    near = suggest(value, active)
+    if near and not force:
+        return {**out, "did_you_mean": near, "value": value, "values": active}
+    off = next((e for e in lst.entries.filter(active=False) if norm(e.value) == norm(value)), None)
+    if off:                                     # switched off once: back on, as it was spelt
+        off.active = True
+        off.save()
+        value = off.value
+    else:
+        SelectionListEntry.objects.create(list=lst, value=value, label=value, active=True)
+    return {**out, "value": value, "added": True, "values": list(lst.get_choices(active=True))}

@@ -144,7 +144,7 @@ def _set_omg_parameters(part, mouser_data, kind):
     values InvenTree refused (or a note if OMG couldn't be reached).
     """
     from .inventree_native_lookup import get_part_parameter_str
-    from .mouser_parameters import KIND_TYPES, omg_parameters
+    from .mouser_parameters import KIND_TYPES, omg_parameters, report_unmapped
     from .part_setup import _plugin, _set_parameter, _template, omg_part_config
     from .selection_lists import lists_for_roles
     try:
@@ -153,9 +153,11 @@ def _set_omg_parameters(part, mouser_data, kind):
         config, error = None, str(exc)
     if not config:
         return [f"OMG's parameter names couldn't be read ({error})"]
-    skipped = []
-    for template_name, value in omg_parameters(mouser_data, config, KIND_TYPES.get(str(kind or "").lower()),
-                                               lists=lists_for_roles(config)):
+    skipped, unmapped = [], []
+    params = omg_parameters(mouser_data, config, KIND_TYPES.get(str(kind or "").lower()),
+                            lists=lists_for_roles(config), unmapped=unmapped)
+    report_unmapped(unmapped)              # listed on OMG's Component Settings > External mappings to map
+    for template_name, value in params:
         template = _template(template_name)
         if template is None:
             skipped.append(f"{template_name}: no such template in InvenTree")

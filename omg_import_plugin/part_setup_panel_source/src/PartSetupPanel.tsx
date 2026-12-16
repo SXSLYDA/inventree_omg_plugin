@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Card, Checkbox, Collapse, Divider, Group, Image, Loader,
-    MultiSelect, NumberInput, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Tabs, Text, TextInput,
+    Modal, MultiSelect, NumberInput, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Tabs, Text, TextInput,
     ThemeIcon, Title, Tooltip, UnstyledButton,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
@@ -285,7 +285,72 @@ interface FieldInfo {
     choices: string[];
     suggestions: string[];   // OMG's selection list, not enforced on the template
     per_item: boolean;       // can hold several values ("DT, DTM")
+    list?: string;           // its selection list's name
+    addable?: boolean;       // one of your lists: "+ New" adds an option from here (list-option/)
     value: string | null;
+}
+
+// ===== A new option for one of your selection lists, from a field (+ New) - part_setup.ListOptionView =====
+// Asks for it; the plugin checks it isn't already there under another spelling ("Deutsch DT" -> did you mean DT?)
+// and adds it to InvenTree's list. The field gets it (a several-value field: added to what's there).
+
+interface OptionAnswer { value: string; added?: boolean; did_you_mean?: string; list: string; values: string[] }
+interface OptionTarget { role: string; list: string; then?: (value: string) => void }   // then: where the value goes (not the field)
+
+function AddOptionModal({ target, onClose, add, done }: {
+    target: OptionTarget | null; onClose: () => void;
+    add: (role: string, value: string, force: boolean) => Promise<OptionAnswer>;
+    done: (target: OptionTarget, answer: OptionAnswer) => void;
+}) {
+    const [text, setText] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const [near, setNear] = useState<OptionAnswer | null>(null);
+    // biome-ignore lint/correctness/useExhaustiveDependencies: start afresh for each field
+    useEffect(() => { setText(''); setError(''); setNear(null); setBusy(false); }, [target?.role]);
+    if (!target) return null;
+    const submit = async (force = false) => {
+        const value = force && near ? near.value : text.trim();
+        if (!value) { setError('Type the new option first.'); return; }
+        setBusy(true);
+        setError('');
+        try {
+            const answer = await add(target.role, value, force);
+            if (answer.did_you_mean && !force) setNear(answer);
+            else done(target, answer);
+        } catch (e: any) {
+            setError(apiError(e, "Couldn't add it."));
+        } finally {
+            setBusy(false);
+        }
+    };
+    return (
+        <Modal opened onClose={onClose} title={<Text fw={600}>Add a new {target.list}</Text>} centered size="md">
+            {near ? (
+                <Stack gap="sm">
+                    <Alert color="yellow" icon={<IconAlertTriangle size={18} />}>
+                        {target.list} already has <b>{near.did_you_mean}</b> - is that the one?
+                    </Alert>
+                    <Button fullWidth onClick={() => done(target, { ...near, value: near.did_you_mean || near.value, added: false })}>
+                        Use {near.did_you_mean}</Button>
+                    <Button fullWidth variant="light" loading={busy} onClick={() => submit(true)}>
+                        No - add "{near.value}" as a new option</Button>
+                    <Anchor component="button" type="button" size="sm" c="dimmed" onClick={() => setNear(null)}>Back</Anchor>
+                </Stack>
+            ) : (
+                <Stack gap="sm">
+                    <TextInput data-autofocus label={target.list} placeholder="The new option" value={text} error={error || undefined}
+                        description={`Added to InvenTree's ${target.list} list - offered on every part from now on.`}
+                        onChange={(e) => setText(e.currentTarget.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } }} />
+                    <Group justify="flex-end">
+                        <Button variant="default" onClick={onClose}>Cancel</Button>
+                        <Button leftSection={<IconPlus size={14} />} loading={busy} onClick={() => submit()}>Add</Button>
+                    </Group>
+                </Stack>
+            )}
+        </Modal>
+    );
 }
 
 interface Profile {
@@ -448,10 +513,11 @@ function ResistorsCard({ values, setValues, disabled, onProblems, inJunction = f
 }
 
 // ===== A junction's Ports and Inside connections (OMG's components/junctions.py) =====
-// Ports: one row per end - name, series, side, ways, key - saved as "A: DT Receptacle 3; B: DT Plug 3 Key B".
-// Inside: a tick grid, one row per pin number and a column per port - a row's ticks are joined inside (pin n of each
-// ticked port). All ticked = "Same pin on every port". Joins between different pin numbers go in "Other joins" as
-// "(A1, B2)". OMG reads both to follow circuits through the junction and check what plugs into each port.
+// Ports: one row per end - name, series (from your Connector Series list, so OMG can match what plugs in), side,
+// ways, key - saved as "A: DT Receptacle 3; B: DT Plug 3 Key B".
+// Inside: one row per circuit through the junction, a pin picked on each port it reaches - any pin, so A1 can join
+// B1 and C2 - saved as "(A1, B1, C2) (A2, B2, C1)". Pin n on every port is saved as "Same pin on every port".
+// A pin is in one circuit only. OMG reads both to follow circuits through the junction and check each port's mate.
 const J_PORTS = 'junction.ports';
 const J_LINKS = 'junction.links';
 const J_DIODES = 'diode.pins';
@@ -465,6 +531,11 @@ interface JPort { id: number; name: string; series: string; side: string; ways: 
 let jPortId = 0;
 const jPort = (p: Partial<JPort> = {}): JPort => ({ id: ++jPortId, name: '', series: '', side: '', ways: '', key: '', ...p });
 const SAME = /^\s*(same\s*pin(\s*on\s*every\s*port)?|straight(\s*through)?|all)\s*$/i;
+// a circuit: {port name: pin} - the ports it reaches
+interface JCircuit { id: number; pins: Record<string, string> }
+let jCircuitId = 0;
+const jCircuit = (pins: Record<string, string> = {}): JCircuit => ({ id: ++jCircuitId, pins });
+const portWays = (p: JPort) => parseInt(p.ways, 10) || 0;
 
 function readPorts(text: string): JPort[] {
     const rows = (text || '').split(/[;\n]+/).map((e) => e.trim()).filter(Boolean).map((e) => {
@@ -482,42 +553,48 @@ function readPorts(text: string): JPort[] {
 const writePorts = (rows: JPort[]) => rows.filter((r) => r.name.trim()).map((r) =>
     `${r.name.trim()}: ${[r.series.trim(), r.side, r.ways.trim(), r.key.trim() ? `Key ${r.key.trim().toUpperCase()}` : ''].filter(Boolean).join(' ')}`).join('; ');
 
-// the grid: {pin: Set(port names)} from the saved text; groups that aren't "pin n across ports" kept as other joins
-function readLinks(text: string, ports: JPort[]): { grid: Record<string, string[]>; other: string } {
+// pin n on every port, for each pin the smallest port has
+const samePinCircuits = (ports: JPort[]) => {
     const names = ports.map((p) => p.name.trim()).filter(Boolean);
-    const maxPins = Math.max(0, ...ports.map((p) => parseInt(p.ways, 10) || 0));
-    const grid: Record<string, string[]> = {};
-    if (SAME.test(text || '')) {
-        for (let n = 1; n <= maxPins; n++) grid[n] = [...names];
-        return { grid, other: '' };
-    }
-    const other: string[] = [];
+    const n = names.length ? Math.min(...ports.filter((p) => p.name.trim()).map(portWays)) : 0;
+    return Array.from({ length: n }, (_x, k) => jCircuit(Object.fromEntries(names.map((name) => [name, String(k + 1)]))));
+};
+
+// the circuits from the saved text; a group that joins two pins of one port (a bridge inside) is kept as written
+function readLinks(text: string, ports: JPort[]): { circuits: JCircuit[]; other: string } {
+    if (SAME.test(text || '')) return { circuits: samePinCircuits(ports), other: '' };
+    const names = ports.map((p) => p.name.trim()).filter(Boolean).sort((a, b) => b.length - a.length);
+    const circuits: JCircuit[] = [], other: string[] = [];
     for (const m of (text || '').matchAll(/\(([^)]*)\)/g)) {
         const tokens = m[1].split(',').map((t) => t.trim()).filter(Boolean);
-        const pins: { port: string; pin: string }[] = [];
+        const pins: Record<string, string> = {};
+        let fits = true;
         for (const t of tokens) {
-            const name = [...names].sort((a, b) => b.length - a.length).find((n) => t.toUpperCase().startsWith(n.toUpperCase()));
-            if (name) pins.push({ port: name, pin: t.slice(name.length).replace(/^[-.]/, '') });
+            const name = names.find((n) => t.toUpperCase().startsWith(n.toUpperCase()));
+            const pin = name ? t.slice(name.length).replace(/^[-.]/, '') : '';
+            if (!name || !pin || pins[name]) { fits = false; break; }
+            pins[name] = pin;
         }
-        const same = pins.length === tokens.length && pins.length > 1 && new Set(pins.map((p) => p.pin)).size === 1;
-        if (same && !grid[pins[0].pin]) grid[pins[0].pin] = pins.map((p) => p.port);
+        if (fits) circuits.push(jCircuit(pins));
         else other.push(`(${m[1].trim()})`);
     }
-    return { grid, other: other.join(' ') };
+    return { circuits, other: other.join(' ') };
 }
-function writeLinks(grid: Record<string, string[]>, other: string, ports: JPort[]): string {
+function writeLinks(circuits: JCircuit[], other: string, ports: JPort[]): string {
     const names = ports.map((p) => p.name.trim()).filter(Boolean);
-    const maxPins = Math.min(...ports.map((p) => parseInt(p.ways, 10) || 0));
-    const rows = Object.entries(grid).filter(([, on]) => on.length > 1).sort((a, b) => Number(a[0]) - Number(b[0]));
-    const everyPin = maxPins > 0 && rows.length === maxPins && rows.every(([pin, on]) => Number(pin) <= maxPins && on.length === names.length);
-    if (everyPin && !other.trim()) return 'Same pin on every port';
-    return [...rows.map(([pin, on]) => `(${names.filter((n) => on.includes(n)).map((n) => `${n}${pin}`).join(', ')})`), other.trim()]
-        .filter(Boolean).join(' ');
+    const groups = circuits.map((c) => names.filter((n) => c.pins[n]).map((n) => `${n}${c.pins[n]}`)).filter((g) => g.length > 1);
+    const same = samePinCircuits(ports).map((c) => names.map((n) => `${n}${c.pins[n]}`).join(','));
+    if (!other.trim() && same.length && groups.length === same.length
+        && groups.every((g, i) => g.join(',') === same[i])) return 'Same pin on every port';
+    return [...groups.map((g) => `(${g.join(', ')})`), other.trim()].filter(Boolean).join(' ');
 }
 
-function JunctionCard({ values, setValues, disabled, onProblems }: {
+interface SeriesList { values: string[]; list: string; addable: boolean }
+
+function JunctionCard({ values, setValues, disabled, onProblems, series, newSeries }: {
     values: Record<string, string>; disabled: boolean; onProblems: (n: number) => void;
     setValues: (f: (old: Record<string, string>) => Record<string, string>) => void;
+    series: SeriesList; newSeries: (then: (value: string) => void) => void;
 }) {
     const portsText = values[J_PORTS] || '';
     const linksText = values[J_LINKS] || '';
@@ -530,58 +607,97 @@ function JunctionCard({ values, setValues, disabled, onProblems }: {
         setValues((old) => ({ ...old, [J_DIODES]: writeDiodes(next) }));
     };
     const [ports, setPorts] = useState<JPort[]>(() => readPorts(portsText));
-    const [{ grid, other }, setLinks] = useState(() => readLinks(linksText, readPorts(portsText)));
+    const [{ circuits, other }, setLinks] = useState(() => readLinks(linksText, readPorts(portsText)));
     // biome-ignore lint/correctness/useExhaustiveDependencies: read again only when the saved values change underneath
     useEffect(() => {
         if (writePorts(ports) !== portsText) setPorts(readPorts(portsText));
-        if (writeLinks(grid, other, ports) !== linksText) setLinks(readLinks(linksText, readPorts(portsText)));
+        if (writeLinks(circuits, other, ports) !== linksText) setLinks(readLinks(linksText, readPorts(portsText)));
     }, [portsText, linksText]);
     const names = ports.map((p) => p.name.trim());
+    const inList = (s: string) => series.values.some((v) => v.toUpperCase() === s.trim().toUpperCase());
     const problems = ports.map((p, i) => {
         const need = [!p.name.trim() ? 'a name'
             : names.filter((n) => n.toUpperCase() === p.name.trim().toUpperCase()).length > 1 ? 'its own name' : '',
             !p.series.trim() ? 'its series' : '', !/^\d+$/.test(p.ways.trim()) ? 'its ways' : ''].filter(Boolean);
-        return need.length ? `Port ${p.name || i + 1} needs ${need.join(', ')}` : '';
+        if (need.length) return `Port ${p.name || i + 1} needs ${need.join(', ')}`;
+        return series.values.length && !inList(p.series)
+            ? `Port ${p.name}: "${p.series}" isn't in your ${series.list || 'Connector Series'} list - pick one so OMG can match what plugs in` : '';
+    });
+    const circuitProblems = circuits.map((c, i) => {
+        const on = names.filter((n) => n && c.pins[n]);
+        const over = on.filter((n) => Number(c.pins[n]) > portWays(ports[names.indexOf(n)]));
+        if (over.length) return `Circuit ${i + 1}: ${over.map((n) => `${n}${c.pins[n]}`).join(', ')} - more than the port's ways`;
+        return on.length === 1 ? `Circuit ${i + 1} reaches one port only - pick a pin on another port, or remove it` : '';
     });
     const isPin = (t: string) => names.some((n) => n && t.trim().toUpperCase().startsWith(n.toUpperCase()) && t.trim().length > n.length);
     const diodeProblems = diodes.map((d, i) => ((d.a.trim() || d.b.trim()) && !(isPin(d.a) && isPin(d.b))
         ? `Diode ${i + 1}: give both ends as a port pin, e.g. A3 > B3` : ''));
-    const count = problems.filter(Boolean).length + diodeProblems.filter(Boolean).length;
+    const count = [...problems, ...circuitProblems, ...diodeProblems].filter(Boolean).length;
     useEffect(() => { onProblems(count); }, [count, onProblems]);
     useEffect(() => () => onProblems(0), [onProblems]);
-    const save = (nextPorts: JPort[], nextGrid: Record<string, string[]>, nextOther: string) => {
+    const save = (nextPorts: JPort[], nextCircuits: JCircuit[], nextOther = other) => {
         setPorts(nextPorts);
-        setLinks({ grid: nextGrid, other: nextOther });
-        setValues((old) => ({ ...old, [J_PORTS]: writePorts(nextPorts), [J_LINKS]: writeLinks(nextGrid, nextOther, nextPorts) }));
+        setLinks({ circuits: nextCircuits, other: nextOther });
+        setValues((old) => ({ ...old, [J_PORTS]: writePorts(nextPorts), [J_LINKS]: writeLinks(nextCircuits, nextOther, nextPorts) }));
     };
     const setPort = (i: number, patch: Partial<JPort>) => {
         const next = ports.map((p, j) => (j === i ? { ...p, ...patch } : p));
         const was = ports[i].name.trim(), now = (patch.name ?? was).trim();
-        const nextGrid = Object.fromEntries(Object.entries(grid).map(([pin, on]) => [pin, on.map((n) => (n === was ? now : n))]));
-        save(next, nextGrid, other);
+        const moved = was === now ? circuits : circuits.map((c) => {
+            const pins = { ...c.pins };
+            if (was in pins) { if (now) pins[now] = pins[was]; delete pins[was]; }
+            return { ...c, pins };
+        });
+        save(next, moved);
     };
-    const maxPins = Math.max(0, ...ports.map((p) => parseInt(p.ways, 10) || 0));
-    const toggle = (pin: number, name: string) => {
-        const on = grid[pin] || [];
-        save(ports, { ...grid, [pin]: on.includes(name) ? on.filter((n) => n !== name) : [...on, name] }, other);
+    const removePort = (i: number) => {
+        const name = ports[i].name.trim();
+        save(ports.filter((_x, j) => j !== i), circuits.map((c) => {
+            const pins = { ...c.pins };
+            delete pins[name];
+            return { ...c, pins };
+        }));
     };
-    const everyPin = () => save(ports, Object.fromEntries(Array.from({ length: Math.min(...ports.map((p) => parseInt(p.ways, 10) || 0)) },
-        (_x, k) => [String(k + 1), names.filter(Boolean)])), other);
-    const links = writeLinks(grid, other, ports);
+    const setPin = (ci: number, port: string, pin: string | null) => save(ports, circuits.map((c, j) => {
+        if (j !== ci) return c;
+        const pins = { ...c.pins };
+        if (pin) pins[port] = pin; else delete pins[port];
+        return { ...c, pins };
+    }));
+    // a port's pins, those already in another circuit greyed out (a pin is in one circuit only)
+    const pinChoices = (p: JPort, ci: number) => Array.from({ length: portWays(p) }, (_x, k) => String(k + 1)).map((pin) => ({
+        value: pin, label: pin,
+        disabled: circuits.some((c, j) => j !== ci && c.pins[p.name.trim()] === pin),
+    }));
+    const links = writeLinks(circuits, other, ports);
+    const seriesData = (value: string) => [...new Set([...(value && !inList(value) ? [value] : []), ...series.values])];
     return (
         <Card withBorder radius="md" padding="sm">
             <Group justify="space-between" mb={4}>
-                <Text size="sm" fw={500}>Ports<Help text="One row per end of the junction - what plugs into it (or is moulded on) must be the other half: the same series and ways, the other side, and the same key." /></Text>
+                <Text size="sm" fw={500}>Ports<Help text="One row per end of the junction - what plugs into it (or is moulded on) must be the other half: the same series (from your Connector Series list), the same ways, the other side, and the same key." /></Text>
                 <Button size="compact-xs" variant="light" leftSection={<IconPlus size={14} />} disabled={disabled}
-                    onClick={() => save([...ports, jPort({ name: String.fromCharCode(65 + ports.length), series: ports[0]?.series || '', ways: ports[0]?.ways || '' })], grid, other)}>Add a port</Button>
+                    onClick={() => save([...ports, jPort({ name: String.fromCharCode(65 + ports.length), series: ports[0]?.series || '', ways: ports[0]?.ways || '' })], circuits)}>Add a port</Button>
             </Group>
             <Stack gap={6}>
                 {ports.map((p, i) => (
                     <Group key={p.id} gap="xs" wrap="nowrap" align="flex-end">
                         <TextInput size="xs" w={56} label={i === 0 ? 'Port' : undefined} value={p.name} disabled={disabled}
                             onChange={(e) => setPort(i, { name: e.currentTarget.value })} aria-label={`Port ${i + 1} name`} />
-                        <TextInput size="xs" w={110} label={i === 0 ? 'Series' : undefined} placeholder="DT" value={p.series} disabled={disabled}
-                            onChange={(e) => setPort(i, { series: e.currentTarget.value })} aria-label={`Port ${i + 1} series`} />
+                        {series.values.length ? (
+                            <Select size="xs" w={170} label={i === 0 ? 'Series' : undefined} data={seriesData(p.series)} value={p.series || null}
+                                disabled={disabled} searchable onChange={(v) => setPort(i, { series: v || '' })}
+                                error={p.series && !inList(p.series) ? true : undefined}
+                                nothingFoundMessage={series.addable ? 'Not in the list - + adds it' : 'Not in the list'}
+                                aria-label={`Port ${i + 1} series`} />
+                        ) : (
+                            <TextInput size="xs" w={170} label={i === 0 ? 'Series' : undefined} placeholder="DT" value={p.series} disabled={disabled}
+                                onChange={(e) => setPort(i, { series: e.currentTarget.value })} aria-label={`Port ${i + 1} series`} />
+                        )}
+                        {series.addable && (
+                            <ActionIcon variant="subtle" mb={2} disabled={disabled} aria-label={`Add a new ${series.list} for port ${p.name || i + 1}`}
+                                title={`Add a new ${series.list}`} onClick={() => newSeries((v) => setPort(i, { series: v }))}>
+                                <IconPlus size={14} /></ActionIcon>
+                        )}
                         <Select size="xs" w={130} label={i === 0 ? 'Side' : undefined} data={['Plug', 'Receptacle']} value={p.side || null}
                             disabled={disabled} onChange={(v) => setPort(i, { side: v || '' })} aria-label={`Port ${i + 1} side`} clearable />
                         <TextInput size="xs" w={64} label={i === 0 ? 'Ways' : undefined} placeholder="3" value={p.ways} disabled={disabled}
@@ -590,8 +706,7 @@ function JunctionCard({ values, setValues, disabled, onProblems }: {
                             onChange={(e) => setPort(i, { key: e.currentTarget.value })} aria-label={`Port ${i + 1} key`} />
                         {ports.length > 2 && (
                             <ActionIcon variant="subtle" color="red" mb={2} disabled={disabled} aria-label={`Remove port ${p.name || i + 1}`}
-                                onClick={() => save(ports.filter((_x, j) => j !== i), Object.fromEntries(Object.entries(grid).map(([pin, on]) => [pin, on.filter((n) => n !== p.name.trim())])), other)}>
-                                <IconTrash size={16} /></ActionIcon>
+                                onClick={() => removePort(i)}><IconTrash size={16} /></ActionIcon>
                         )}
                     </Group>
                 ))}
@@ -599,29 +714,41 @@ function JunctionCard({ values, setValues, disabled, onProblems }: {
             </Stack>
             <Divider my="sm" />
             <Group justify="space-between" mb={4}>
-                <Text size="sm" fw={500}>Inside connections<Help text="Tick the ports whose pin is joined inside - each row is one circuit through the junction. Joins between different pin numbers (A1 to B2) go in Other joins." /></Text>
-                <Button size="compact-xs" variant="light" disabled={disabled || !maxPins} onClick={everyPin}>Join the same pin on every port</Button>
+                <Text size="sm" fw={500}>Inside connections<Help text="One row per circuit through the junction: pick the pin it reaches on each port (leave a port blank if it doesn't reach it). Any pins - A1 can join B1 and C2. A pin is in one circuit only." /></Text>
+                <Group gap="xs">
+                    <Button size="compact-xs" variant="light" disabled={disabled || !ports.some(portWays)}
+                        onClick={() => save(ports, samePinCircuits(ports))}>Same pin on every port</Button>
+                    <Button size="compact-xs" variant="light" leftSection={<IconPlus size={14} />} disabled={disabled}
+                        onClick={() => save(ports, [...circuits, jCircuit()])}>Add a circuit</Button>
+                </Group>
             </Group>
-            {maxPins > 0 ? (
+            {circuits.length ? (
                 <Box style={{ overflowX: 'auto' }}>
                     <table style={{ borderCollapse: 'collapse', fontSize: 12 }}>
-                        <thead><tr><th style={{ padding: '2px 8px', textAlign: 'left' }}>Pin</th>
-                            {ports.map((p) => <th key={p.id} style={{ padding: '2px 8px' }}>{p.name || '?'}</th>)}</tr></thead>
-                        <tbody>{Array.from({ length: maxPins }, (_x, k) => k + 1).map((pin) => (
-                            <tr key={pin}><td style={{ padding: '2px 8px' }}>{pin}</td>
+                        <thead><tr><th style={{ padding: '2px 8px', textAlign: 'left' }}>Circuit</th>
+                            {ports.map((p) => <th key={p.id} style={{ padding: '2px 6px', textAlign: 'left' }}>Port {p.name || '?'}</th>)}
+                            <th /></tr></thead>
+                        <tbody>{circuits.map((c, ci) => (
+                            <tr key={c.id}><td style={{ padding: '2px 8px' }}>{ci + 1}</td>
                                 {ports.map((p) => (
-                                    <td key={p.id} style={{ padding: '2px 8px', textAlign: 'center' }}>
-                                        <Checkbox size="xs" disabled={disabled || !p.name.trim() || pin > (parseInt(p.ways, 10) || 0)}
-                                            checked={(grid[pin] || []).includes(p.name.trim())} onChange={() => toggle(pin, p.name.trim())}
-                                            aria-label={`${p.name}${pin} joined`} />
+                                    <td key={p.id} style={{ padding: '2px 6px' }}>
+                                        <Select size="xs" w={84} placeholder="-" data={pinChoices(p, ci)} clearable
+                                            value={c.pins[p.name.trim()] || null} disabled={disabled || !p.name.trim() || !portWays(p)}
+                                            onChange={(v) => setPin(ci, p.name.trim(), v)} aria-label={`Circuit ${ci + 1} pin on port ${p.name}`} />
                                     </td>
-                                ))}</tr>
+                                ))}
+                                <td><ActionIcon variant="subtle" color="red" disabled={disabled} aria-label={`Remove circuit ${ci + 1}`}
+                                    onClick={() => save(ports, circuits.filter((_x, j) => j !== ci))}><IconTrash size={14} /></ActionIcon></td></tr>
                         ))}</tbody>
                     </table>
                 </Box>
-            ) : <Text size="xs" c="dimmed">Give the ports their ways first.</Text>}
-            <TextInput size="xs" mt="xs" label="Other joins" placeholder="(A1, B2)" value={other} disabled={disabled}
-                onChange={(e) => save(ports, grid, e.currentTarget.value)} />
+            ) : <Text size="xs" c="dimmed">{ports.some(portWays) ? 'None yet - Same pin on every port, or Add a circuit.' : 'Give the ports their ways first.'}</Text>}
+            {circuitProblems.filter(Boolean).map((t) => <Text key={t} size="xs" c="red">{t}</Text>)}
+            {other && (
+                <TextInput size="xs" mt="xs" label="Bridges inside a port (kept as written)" value={other} disabled={disabled}
+                    description="Joins of two pins of the same port, e.g. (A1, A2, B1) - clear it to remove"
+                    onChange={(e) => save(ports, circuits, e.currentTarget.value)} />
+            )}
             <Divider my="sm" />
             <Group justify="space-between" mb={4}>
                 <Text size="sm" fw={500}>Diodes inside<Help text="A diode moulded inside the junction: its anode pin, then its cathode pin (the way current flows) - A3 > B3. Most junctions have none." /></Text>
@@ -655,11 +782,27 @@ function JunctionCard({ values, setValues, disabled, onProblems }: {
 const ON_TABS = ['connector.cavity_map', 'connector.contact_count', 'connector.required_accessories',
     'connector.preferred_accessories'];
 
-function DetailsTab({ state, componentType, values, setValues, errors, ownOn, setOwnPins, goTab, onProblems }: {
+function DetailsTab({ state, componentType, values, setValues, errors, ownOn, setOwnPins, goTab, onProblems, addOption, listChanged }: {
     state: SetupState; componentType: string; values: Record<string, string>;
     setValues: (f: (old: Record<string, string>) => Record<string, string>) => void; errors: Record<string, string>;
     ownOn: boolean; setOwnPins: (on: boolean) => void; goTab: (tab: string) => void; onProblems: (n: number) => void;
+    addOption: (role: string, value: string, force: boolean) => Promise<OptionAnswer>;
+    listChanged: (list: string, values: string[]) => void;
 }) {
+    const [adding, setAdding] = useState<OptionTarget | null>(null);
+    const optionAdded = (target: OptionTarget, answer: OptionAnswer) => {
+        const field = state.fields[target.role];
+        setValues((old) => {
+            const now = (old[target.role] || '').split(/[,;]/).map((v) => v.trim()).filter(Boolean);
+            if (target.then) return old;
+            return { ...old, [target.role]: field?.per_item ? [...new Set([...now, answer.value])].join(', ') : answer.value };
+        });
+        target.then?.(answer.value);
+        if (answer.values?.length) listChanged(target.list, answer.values);
+        notifications.show({ color: 'green', title: TITLE, message: answer.added
+            ? `${answer.value} added to the ${target.list} list.` : `${answer.value} is in the ${target.list} list.` });
+        setAdding(null);
+    };
     const profile = state.profiles[componentType];
     if (!profile) {
         return <Text size="sm" c="dimmed">{componentType
@@ -683,8 +826,12 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
             ...[...new Set(data)].map((v) => ({ value: v, label: v }))];
         const isRange = GAUGE_RANGE_ROLES.includes(role);
         const shown = isRange && value.trim() ? gaugeBoth(value, state.awg_to_mm2 || {}) || 'not a size OMG can read' : '';
+        const newOption = field.addable && state.can_edit && !locked.includes(role) ? (
+            <Anchor component="button" type="button" size="xs" ml={8} fw={600} onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => { e.preventDefault(); e.stopPropagation(); setAdding({ role, list: field.list || field.template }); }}
+                aria-label={`Add a new ${field.list}`}>+ New</Anchor>) : null;
         const common = {
-            label: <>{title || field.template}{field.units ? ` (${field.units})` : ''}<Help text={isRange
+            label: <>{title || field.template}{field.units ? ` (${field.units})` : ''}{newOption}<Help text={isRange
                 ? `${field.label} - mm² (0.5) or AWG (20 AWG); a plain number is mm²` : field.label} /></>,
             withAsterisk: required,
             description: locked.includes(role) ? 'From its design in OMG' : shown || undefined,
@@ -706,11 +853,13 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
             const picked = value.split(/[,;]/).map((v) => v.trim()).filter(Boolean);
             const data = [...new Set([...picked.filter((v) => !listValues.includes(v)), ...listValues])];
             return <MultiSelect key={role} {...common} data={withNone(data)} value={picked} searchable clearable
+                nothingFoundMessage={field.addable ? 'Not in the list - + New adds it' : undefined}
                 onChange={(v) => set(v.includes(NONE) ? '' : v.join(', '))} />;
         }
         if (field.choices.length) {
             const data = value && !field.choices.includes(value) ? [value, ...field.choices] : field.choices;
-            return <Select key={role} {...common} data={withNone(data)} value={value || null} onChange={set} searchable clearable />;
+            return <Select key={role} {...common} data={withNone(data)} value={value || null} onChange={set} searchable clearable
+                nothingFoundMessage={field.addable ? 'Not in the list - + New adds it' : undefined} />;
         }
         if (field.suggestions?.length) {
             return <Autocomplete key={role} {...common} data={[...new Set(field.suggestions)]} value={value} onChange={set}
@@ -731,6 +880,7 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
     const accessories = [values['connector.required_accessories'], values['connector.preferred_accessories']].filter(Boolean);
     return (
         <Stack gap="lg">
+            <AddOptionModal target={adding} onClose={() => setAdding(null)} add={addOption} done={optionAdded} />
             {required.length > 0 && (
                 <Stack gap="xs">
                     <SectionTitle>What OMG needs</SectionTitle>
@@ -757,6 +907,10 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
             )}
             {junction && (
                 <JunctionCard values={values} setValues={setValues} onProblems={onProblems}
+                    series={{ values: (state.fields['connector.series']?.choices.length ? state.fields['connector.series'].choices
+                        : state.fields['connector.series']?.suggestions) || [], list: state.fields['connector.series']?.list || 'Connector Series',
+                        addable: !!state.fields['connector.series']?.addable && state.can_edit }}
+                    newSeries={(then) => setAdding({ role: 'connector.series', list: state.fields['connector.series']?.list || 'Connector Series', then })}
                     disabled={!state.can_edit || !state.fields[J_PORTS]?.exists || !state.fields[J_LINKS]?.exists} />
             )}
             {resistors && (
@@ -820,8 +974,14 @@ interface CavityRow {
     sealing: string;
     max_od: string;
     blank: string;          // a chosen blank (part name), any series - '' = the series' own blank
+    contact: string;        // the contact this range uses when several fit equally - '' = the starred / any
+    seal: string;           // the same for its wire seals
     problems?: string[];
 }
+
+// Where several related parts fit a range equally and nothing says which (OMG's part_choices)
+interface PartChoice { kind: 'contact' | 'blank' | 'seal'; cavities: string[]; series: string;
+    options: { pk: number; name: string; detail: string }[]; message: string }
 
 interface CavityState {
     error: string | null;
@@ -831,7 +991,10 @@ interface CavityState {
     map_template_exists: boolean;
     raw: string;
     rows: { cavities: string; series: string; solder: boolean; sealing: string; max_od: number | null; blank: string;
-        problems: string[] }[];
+        contact?: string; seal?: string; problems: string[] }[];
+    preferred: string;                      // the connector's Preferred Parts (the stars)
+    preferred_template_exists: boolean;
+    choices: PartChoice[];
     all_blanks: PartInfo[];                 // every Blank part, any series (a range's chosen blank)
     related: PartInfo[];
     by_series: Record<string, PartInfo[]>;
@@ -848,8 +1011,12 @@ const SEALING_LABELS: Record<string, string> = { none: 'None', mat: 'Mat', indiv
 // A range may take contacts of several series ("HDP-16, HDP-20") - kept as that text in the row
 const splitSeries = (value: string) => [...new Set((value || '').split(/[,|+]/).map((s) => s.trim()).filter(Boolean))];
 const rowsOf = (data: CavityState): CavityRow[] => (data.rows || []).map((r) => ({ cavities: r.cavities, series: r.series,
-    sealing: r.sealing, max_od: r.max_od == null ? '' : String(r.max_od), blank: r.blank || '', problems: r.problems }));
-const rowKey = (r: CavityRow) => [r.cavities, r.series, r.sealing, r.max_od, r.blank].join('|');
+    sealing: r.sealing, max_od: r.max_od == null ? '' : String(r.max_od), blank: r.blank || '', contact: r.contact || '',
+    seal: r.seal || '', problems: r.problems }));
+const rowKey = (r: CavityRow) => [r.cavities, r.series, r.sealing, r.max_od, r.blank, r.contact, r.seal].join('|');
+// a part name as OMG compares them (case, spaces and dashes ignored)
+const nameKey = (v: string) => (v || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+const starsOf = (data: CavityState) => new Set((data.preferred || '').split(',').map((v) => nameKey(v)).filter(Boolean));
 
 // The cavities as numbered boxes, coloured by range - what the map says at a glance
 function CavityStrip({ state }: { state: CavityState }) {
@@ -895,10 +1062,12 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
         [seriesKeys]);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
+    const [stars, setStars] = useState<Set<string>>(new Set());     // the connector's Preferred Parts (name keys)
 
     const apply = useCallback((data: CavityState) => {
         setState(data);
         setRows(rowsOf(data));
+        setStars(starsOf(data));
         setRelated(new Set((data.related || []).map((p) => p.pk)));
         setBySeries(data.by_series || {});
         setSeriesKeys(data.series_keys || {});
@@ -956,8 +1125,10 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
             : now.filter((k, i) => k !== before[i]).length + Math.max(0, before.length - now.length);
         const was = new Set((state.related || []).map((p) => p.pk));
         const relChanges = [...related].filter((pk) => !was.has(pk)).length + [...was].filter((pk) => !related.has(pk)).length;
-        return rowChanges + relChanges;
-    }, [state, rows, related]);
+        const had = starsOf(state);
+        const starChanges = [...stars].filter((k) => !had.has(k)).length + [...had].filter((k) => !stars.has(k)).length;
+        return rowChanges + relChanges + starChanges;
+    }, [state, rows, related, stars]);
     useEffect(() => { onDirty(changes); }, [changes, onDirty]);
 
     const setRow = (i: number, patch: Partial<CavityRow>) => setRows((old) => old.map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -972,8 +1143,15 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
         setSaving(true);
         const before = new Set((state.related || []).map((p) => p.pk));
         try {
+            // the starred parts by name - keeping any Preferred Parts not related here (typed in InvenTree)
+            const names = Object.values(relatedParts).filter((p) => stars.has(nameKey(p.name)) || (p.ipn && stars.has(nameKey(p.ipn))))
+                .map((p) => p.name);
+            const others = (state.preferred || '').split(',').map((v) => v.trim()).filter((v) => v && stars.has(nameKey(v))
+                && !Object.values(relatedParts).some((p) => nameKey(p.name) === nameKey(v) || (p.ipn && nameKey(p.ipn) === nameKey(v))));
             const response = await context.api.post(`${PLUGIN}/cavity-setup/${partId}/`, {
-                rows: rows.map((r) => ({ cavities: r.cavities, series: r.series, sealing: r.sealing, max_od: r.max_od, blank: r.blank })),
+                rows: rows.map((r) => ({ cavities: r.cavities, series: r.series, sealing: r.sealing, max_od: r.max_od, blank: r.blank,
+                    contact: r.contact, seal: r.sealing === 'individual' ? r.seal : '' })),
+                preferred: [...new Set([...names, ...others])],
                 related_add: [...related].filter((pk) => !before.has(pk)),
                 related_remove: [...before].filter((pk) => !related.has(pk)),
             }, LONG);
@@ -985,7 +1163,7 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
         } finally {
             setSaving(false);
         }
-    }, [state, related, rows, context.api, partId, apply, onSaved]);
+    }, [state, related, rows, stars, relatedParts, context.api, partId, apply, onSaved]);
 
     if (loading) return <Loader size="sm" />;
     if (!state) return <Alert color="red">Couldn't load the cavities.</Alert>;
@@ -1007,14 +1185,50 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
         return Object.values(relatedParts).filter((p) => related.has(p.pk) && keys.has(p.series_key || `raw:${p.series}`)
             && (p.component_type || '').toLowerCase() === type.toLowerCase());
     };
+    const starred = (p: PartInfo) => stars.has(nameKey(p.name)) || (!!p.ipn && stars.has(nameKey(p.ipn)));
+    const toggleStar = (p: PartInfo) => setStars((old) => {
+        const next = new Set(old);
+        if (starred(p)) { next.delete(nameKey(p.name)); if (p.ipn) next.delete(nameKey(p.ipn)); } else next.add(nameKey(p.name));
+        return next;
+    });
+    const tokensOf = (text: string) => text.split(',').map((t) => t.trim().toUpperCase()).filter(Boolean);
+    const covers = (row: CavityRow, c: PartChoice) => c.cavities.some((t) => tokensOf(row.cavities).includes(String(t).toUpperCase()));
+    // OMG's choices as of the last save, less the ones settled here since: exactly one of the tied parts starred,
+    // or every range it covers picking its own
+    const openChoices = (state.choices || []).filter((c) => {
+        const stars = c.options.filter((o) => relatedParts[o.pk] && starred(relatedParts[o.pk])).length;
+        const picked = rows.filter((r) => covers(r, c)).every((r) => !!r[c.kind]) && rows.some((r) => covers(r, c));
+        return stars !== 1 && !picked;
+    });
+    const tiedPks = new Set(openChoices.flatMap((c) => c.options.map((o) => o.pk)));
+    const needsPick = (row: CavityRow, kind: string) => openChoices.some((c) => c.kind === kind && covers(row, c));
+    const pickData = (parts: PartInfo[], current: string) => {
+        const data = [{ value: '', label: 'Any that fits (or the starred one)' },
+            ...parts.map((p) => ({ value: p.name, label: `${p.name}${starred(p) ? ' ★' : ''}` }))];
+        if (current && !data.some((d) => nameKey(d.value) === nameKey(current))) data.push({ value: current, label: `${current} (not related)` });
+        return data.filter((d, i) => data.findIndex((x) => x.value === d.value) === i);
+    };
     const preview = rows.filter((r) => r.cavities.trim() && r.series.trim())
-        .map((r) => `${r.cavities.trim()}: ${[r.series.trim(), r.sealing || 'none', ...(r.max_od.trim() ? [`maxod ${r.max_od.trim()}`] : []),
-            ...(r.blank ? [`blank ${r.blank}`] : [])].join(' / ')}`).join('; ');
+        .map((r) => `${r.cavities.trim()}: ${[r.series.split(/[,|+]/).map((x) => x.trim()).filter(Boolean)
+            .map((x) => (x.includes('/') ? `"${x}"` : x)).join(', '), r.sealing || 'none', ...(r.max_od.trim() ? [`maxod ${r.max_od.trim()}`] : []),
+            ...(r.blank ? [`blank ${r.blank}`] : []), ...(r.contact ? [`contact ${r.contact}`] : []),
+            ...(r.seal && r.sealing === 'individual' ? [`seal ${r.seal}`] : [])].join(' / ')}`).join('; ');
 
     return (
         <Stack gap="lg">
             {!state.map_template_exists && <Alert color="red">No '{state.map_template}' parameter template in InvenTree yet -
                 create it (OMG &gt; Component Settings &gt; Part parameters can) before saving.</Alert>}
+            {openChoices.length > 0 && (
+                <Alert color="yellow" icon={<IconAlertTriangle size={18} />} title="Needs setup - several parts fit equally">
+                    <Stack gap={2}>
+                        {openChoices.map((c) => (
+                            <Text key={`${c.kind}-${c.cavities.join(',')}`} size="sm">
+                                Cavities {c.cavities.join(', ')}: {c.options.length} {c.series} {c.kind}s - {c.options.map((o) => o.name).join(', ')}</Text>
+                        ))}
+                        <Text size="xs" c="dimmed">Star the one to use below (every range), or pick it for a range under its Optional - then save.</Text>
+                    </Stack>
+                </Alert>
+            )}
             <Stack gap={6}>
                 <SectionTitle right={<Text size="xs" c="dimmed">{state.cavities?.length || 0} cavities · Contact Count follows</Text>}>
                     Cavities<Help text="Every cavity this connector has, as ranges (1-12, A-D) or single cavities (A, B, C, E), with the contact series it takes and how it's sealed. OMG's pinout, blanks and Contact Count all come from it. A range that takes two contact sizes (HDP-16, HDP-20): the wire's size picks the contact; the first series gives the empty cavities' blank. Solder cups: series Solder - no contact, seal or blank." />
@@ -1068,6 +1282,18 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
                                     <TextInput size="xs" label="Max wire OD (mm)" placeholder="e.g. 3.2" value={row.max_od}
                                         description="Largest insulation OD - blank if unknown"
                                         disabled={!state.can_edit} onChange={(e) => setRow(i, { max_od: e.currentTarget.value })} />
+                                    {!isSolder(row) && contacts.length > 1 && (
+                                        <Select size="xs" label="Contact when several fit" description="Same size and plating - which one"
+                                            data={pickData(contacts, row.contact)} value={row.contact} allowDeselect={false} searchable
+                                            disabled={!state.can_edit} onChange={(v) => setRow(i, { contact: v || '' })}
+                                            error={needsPick(row, 'contact') && !row.contact ? 'Pick one, or star it below' : undefined} />
+                                    )}
+                                    {!isSolder(row) && row.sealing === 'individual' && seals.length > 1 && (
+                                        <Select size="xs" label="Seal when several fit" description="Overlapping wire ODs - which one"
+                                            data={pickData(seals, row.seal)} value={row.seal} allowDeselect={false} searchable
+                                            disabled={!state.can_edit} onChange={(v) => setRow(i, { seal: v || '' })}
+                                            error={needsPick(row, 'seal') && !row.seal ? 'Pick one, or star it below' : undefined} />
+                                    )}
                                 </SimpleGrid>
                             </Stack>
                             <Group gap={6} mt="sm">
@@ -1080,8 +1306,13 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
                                         : <Badge color="gray" variant="light">no wire seals</Badge>}
                                     {row.blank
                                         ? <Badge color="green" variant="light" leftSection={<IconCheck size={12} />}>blank {row.blank}</Badge>
-                                        : <Badge color={blanks.length === 1 ? 'green' : 'orange'} variant="light">
-                                            {blanks.length === 1 ? `blank ${blanks[0].name}` : blanks.length ? `${blanks.length} blanks - pick one` : 'no blank'}</Badge>}
+                                        : (() => {
+                                            const pick = blanks.length > 1 ? blanks.filter(starred) : blanks;
+                                            return <Badge color={pick.length === 1 ? 'green' : 'orange'} variant="light"
+                                                leftSection={pick.length === 1 ? <IconCheck size={12} /> : undefined}>
+                                                {pick.length === 1 ? `blank ${pick[0].name}${blanks.length > 1 ? ' ★' : ''}`
+                                                    : blanks.length ? `${blanks.length} blanks - pick or star one` : 'no blank'}</Badge>;
+                                        })()}
                                 </>}
                                 {state.can_edit && <Tooltip label="Remove this range"><ActionIcon variant="subtle" color="red" ml="auto"
                                     onClick={() => setRows((old) => old.filter((_r, j) => j !== i))}><IconTrash size={16} /></ActionIcon></Tooltip>}
@@ -1092,7 +1323,7 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
                 })}
                 {state.can_edit && (
                     <Button size="xs" variant="subtle" leftSection={<IconPlus size={14} />} w="fit-content"
-                        onClick={() => setRows((old) => [...old, { cavities: '', series: '', sealing: 'none', max_od: '', blank: '' }])}>
+                        onClick={() => setRows((old) => [...old, { cavities: '', series: '', sealing: 'none', max_od: '', blank: '', contact: '', seal: '' }])}>
                         {rows.length ? 'Add another range (e.g. A-D: DT-8)' : 'Add the cavities (e.g. 1-12: DT-16)'}</Button>
                 )}
                 {preview && <Text size="xs" c="dimmed">Cavity Map: {preview}</Text>}
@@ -1112,6 +1343,15 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
                                             {p.component_type}</Badge>
                                         {p['contact.min_gauge'] && <Text size="xs">{gaugeRange(p['contact.min_gauge'], p['contact.max_gauge'], state.awg_to_mm2 || {})}</Text>}
                                         {p['seal.min_od'] && <Text size="xs">OD {p['seal.min_od']}-{p['seal.max_od']} mm</Text>}
+                                        {related.has(p.pk) && (
+                                            <Tooltip label={starred(p) ? 'Preferred - click to unstar' : 'Star it: the one to use when several of a kind fit'}>
+                                                <Anchor component="button" type="button" size="xs" ml="auto" fw={600} disabled={!state.can_edit}
+                                                    c={starred(p) ? 'yellow.7' : tiedPks.has(p.pk) ? 'orange.7' : 'dimmed'}
+                                                    onClick={(e) => { e.preventDefault(); e.stopPropagation(); if (state.can_edit) toggleStar(p); }}
+                                                    aria-pressed={starred(p)} aria-label={`Prefer ${p.name}`}>
+                                                    {starred(p) ? '★ Preferred' : tiedPks.has(p.pk) ? '☆ Pick one' : '☆ Prefer'}</Anchor>
+                                            </Tooltip>
+                                        )}
                                     </Group>
                                 )} />}
                     </Stack>
@@ -1334,6 +1574,14 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
         setErrors({});
     }, []);
 
+    // + New on a field: the option added to InvenTree's list, every field on that list offered it
+    const addOption = useCallback(async (role: string, value: string, force: boolean) =>
+        (await context.api.post(`${PLUGIN}/list-option/`, { role, value, force })).data as OptionAnswer, [context]);
+    const listChanged = useCallback((list: string, listValues: string[]) => setState((s) => s && ({
+        ...s, fields: Object.fromEntries(Object.entries(s.fields).map(([r, f]) => [r, f.list === list
+            ? { ...f, choices: f.choices.length ? listValues : f.choices, suggestions: listValues } : f])),
+    })), []);
+
     const load = useCallback(async (refresh = false) => {
         try {
             apply((await context.api.get(`${PLUGIN}/part-setup/${partId}/`, { params: refresh ? { refresh: '1' } : {}, ...LONG })).data);
@@ -1479,7 +1727,8 @@ function OMGSetupPanel({ context }: { context: InvenTreePluginContext }) {
                 <Tabs.Panel value="details" pt="md">
                     <Stack gap="md">
                         <DetailsTab state={state} componentType={componentType} values={values} setValues={setValues} errors={errors}
-                            ownOn={ownOn} setOwnPins={setOwnPins} goTab={goTab} onProblems={setDetailProblems} />
+                            ownOn={ownOn} setOwnPins={setOwnPins} goTab={goTab} onProblems={setDetailProblems}
+                            addOption={addOption} listChanged={listChanged} />
                         <SaveBar count={detailChanges} saving={saving} disabled={!state.can_edit || !componentType || detailProblems > 0}
                             onSave={save} onDiscard={() => apply(state)} />
                     </Stack>
