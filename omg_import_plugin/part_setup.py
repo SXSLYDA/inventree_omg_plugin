@@ -123,6 +123,20 @@ def free_template(template):
         template.save()
 
 
+# parameters holding pins (and the Cavity Map's cavities): kept tidy, pins upper case, by OMG's tidy rule
+PIN_ROLES = ("resistor.pins", "diode.pins", "splice.bussed_pins", "connector.cavity_map")
+
+
+def tidy_pins(role, value):
+    """OMG's tidy spelling of a pin list ("(a, b) 120" -> "(A, B) 120 Ω"); the value as given if OMG can't be
+    reached or says it doesn't read (OMG's checks say why)."""
+    answers, error = omg_rules(tidy={"role": role, "value": value})
+    tidy = (answers or {}).get("tidy") or {}
+    if error or tidy.get("problems") or not tidy.get("value"):
+        return value
+    return tidy["value"]
+
+
 def _set_parameter(part, template, value):
     """Set (or clear, if value is blank) one parameter on a part."""
     from common.models import Parameter
@@ -294,6 +308,9 @@ def save_part_setup(part, config, component_type, values):
         elif awg and not mm2:
             cleaned["wire.gauge_mm2"] = mm2_for_awg(awg, table) or ""
 
+    for role in PIN_ROLES:              # pins upper case and the lists tidy - OMG's own rule (tidy.py)
+        if str(cleaned.get(role) or "").strip():
+            cleaned[role] = tidy_pins(role, cleaned[role])
     if "connector.key" in cleaned:      # kept as the key itself, upper case - "Coded 1" saved as "1"
         from .mouser_parameters import clean_key
         cleaned["connector.key"] = clean_key(cleaned["connector.key"])

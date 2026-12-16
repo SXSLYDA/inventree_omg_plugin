@@ -573,10 +573,10 @@ function ResistorsCard({ values, setValues, disabled, onProblems, inJunction = f
                     <Box key={r.id}>
                         <Group gap="xs" wrap="nowrap" align="flex-end">
                             <TextInput size="xs" w={80} label={i === 0 ? 'Pin' : undefined} placeholder={inJunction ? 'A1' : '1'} value={r.a} disabled={disabled}
-                                onChange={(e) => set(i, { a: e.currentTarget.value })} aria-label={`Resistor ${i + 1} first pin`} />
+                                onChange={(e) => set(i, { a: e.currentTarget.value.toUpperCase() })} aria-label={`Resistor ${i + 1} first pin`} />
                             <Text size="xs" c="dimmed" pb={6}>to</Text>
                             <TextInput size="xs" w={80} label={i === 0 ? 'Pin' : undefined} placeholder={inJunction ? 'B1' : '2'} value={r.b} disabled={disabled}
-                                onChange={(e) => set(i, { b: e.currentTarget.value })} aria-label={`Resistor ${i + 1} second pin`} />
+                                onChange={(e) => set(i, { b: e.currentTarget.value.toUpperCase() })} aria-label={`Resistor ${i + 1} second pin`} />
                             <TextInput size="xs" w={150} label={i === 0 ? 'Resistance' : undefined} placeholder="120, 4.7k" value={r.ohms}
                                 disabled={disabled} onChange={(e) => set(i, { ohms: e.currentTarget.value })}
                                 aria-label={`Resistor ${i + 1} resistance`}
@@ -852,11 +852,11 @@ function JunctionCard({ values, setValues, disabled, onProblems, series, newSeri
                 {diodes.map((d, i) => (
                     <Group key={d.id} gap="xs" wrap="nowrap" align="flex-end">
                         <TextInput size="xs" w={80} label={i === 0 ? 'Anode' : undefined} placeholder="A3" value={d.a} disabled={disabled}
-                            onChange={(e) => { const v = e.currentTarget.value; changeDiodes(diodes.map((x, j) => (j === i ? { ...x, a: v } : x))); }}
+                            onChange={(e) => { const v = e.currentTarget.value.toUpperCase(); changeDiodes(diodes.map((x, j) => (j === i ? { ...x, a: v } : x))); }}
                             aria-label={`Diode ${i + 1} anode`} />
                         <Text size="xs" c="dimmed" pb={6}>&gt;</Text>
                         <TextInput size="xs" w={80} label={i === 0 ? 'Cathode' : undefined} placeholder="B3" value={d.b} disabled={disabled}
-                            onChange={(e) => { const v = e.currentTarget.value; changeDiodes(diodes.map((x, j) => (j === i ? { ...x, b: v } : x))); }}
+                            onChange={(e) => { const v = e.currentTarget.value.toUpperCase(); changeDiodes(diodes.map((x, j) => (j === i ? { ...x, b: v } : x))); }}
                             aria-label={`Diode ${i + 1} cathode`} />
                         <ActionIcon variant="subtle" color="red" mb={2} disabled={disabled} aria-label={`Remove diode ${i + 1}`}
                             onClick={() => changeDiodes(diodes.filter((_x, j) => j !== i))}><IconTrash size={16} /></ActionIcon>
