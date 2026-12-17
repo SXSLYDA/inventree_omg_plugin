@@ -881,6 +881,18 @@ function JunctionCard({ values, setValues, disabled, onProblems, series, newSeri
     );
 }
 
+// Does a field take several values from its list here? Connector Series on an accessory - a boot, a lock ("DT, DTM";
+// a connector has one); Contact Series on a seal or a blank ("BDK 2.8, MCP 2.8" - the one it's made for first; a
+// contact has one); any other list field OMG lets take several (Exit Direction)
+const SEVERAL_CONTACT_SERIES = ['seal', 'blank'];
+function severalValues(role: string, perItem: boolean | undefined, componentType: string, accessoryTypes: string[] = []) {
+    if (!perItem) return false;
+    const type = (componentType || '').trim().toLowerCase();
+    if (role === 'connector.series') return accessoryTypes.some((t) => t.trim().toLowerCase() === type);
+    if (role === 'part.contact_series') return SEVERAL_CONTACT_SERIES.includes(type);
+    return true;
+}
+
 // Set on the Cavities / Accessories tabs - shown on Details as summary cards, not fields
 const ON_TABS = ['connector.cavity_map', 'connector.contact_count', 'connector.required_accessories',
     'connector.preferred_accessories'];
@@ -898,7 +910,7 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
         setValues((old) => {
             const now = (old[target.role] || '').split(/[,;]/).map((v) => v.trim()).filter(Boolean);
             if (target.then) return old;
-            const several = field?.per_item && !(target.role === 'part.contact_series' && componentType !== 'Seal');
+            const several = severalValues(target.role, field?.per_item, componentType, state?.accessory_types);
             return { ...old, [target.role]: several ? [...new Set([...now, answer.value])].join(', ') : answer.value };
         });
         target.then?.(answer.value);
@@ -952,9 +964,7 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
         // Several values from OMG's list, as many as fit: Exit Direction ("Up, Down") on any part - a boot, a
         // backshell or a connector with its own; Connector Series on an accessory ("DT, DTM" - a connector has one)
         const listValues = field.choices.length ? field.choices : (field.suggestions || []);
-        // a seal's Contact Series can list several ("BDK 2.8, MCP 2.8" - the one it's made for first); contacts and blanks one
-        const several = field.per_item && (role === 'connector.series' ? (state.accessory_types || []).includes(componentType)
-            : role === 'part.contact_series' ? componentType === 'Seal' : true);
+        const several = severalValues(role, field.per_item, componentType, state.accessory_types);
         if (several && listValues.length) {
             const picked = value.split(/[,;]/).map((v) => v.trim()).filter(Boolean);
             const data = [...new Set([...picked.filter((v) => !listValues.includes(v)), ...listValues])];

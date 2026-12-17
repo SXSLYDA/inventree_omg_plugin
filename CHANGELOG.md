@@ -6,6 +6,10 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
+## 0.6.41 — 2026-12-17
+
+- **Blanks and boots take several series too** (OMG Setup > Details): a Blank's Contact Series is a multi-select like a Seal's (its own series first, then any it also fits), and Connector Series is a multi-select on every accessory - a Boot, a Lock... (the Component Type is matched without caring about capitals). Contacts and connectors keep one. Needs OMG v223. Panel change - build without `-SkipBuild`.
+
 ## 0.6.40 — 2026-12-17
 
 - **Part tiles** (OMG Setup > Cavities / Accessories): only the part number is a link now, with a small arrow beside it to open the part - clicking anywhere else on a tile picks or unpicks it instead of leaving the page. A contact's badge says which it is: Contact - pin / Contact - socket. Panel change - build without `-SkipBuild`.
