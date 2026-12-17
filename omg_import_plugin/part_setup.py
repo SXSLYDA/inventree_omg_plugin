@@ -422,10 +422,21 @@ def _all_blanks(config):
     return [_part_info(p, config) for p in Part.objects.filter(pk__in=list(pks), active=True).order_by("name")]
 
 
+def split_series(text):
+    """'BDK 2.8, MCP 2.8' (also | or +) -> ['BDK 2.8', 'MCP 2.8'] - as OMG splits a Contact Series; a seal can list
+    several, the one it's made for first."""
+    out = []
+    for item in re.split(r"[,|+]", str(text or "")):
+        item = item.strip().strip('"').strip()
+        if item and item not in out:
+            out.append(item)
+    return out
+
+
 def _parts_of_series(config, series_list):
     """
-    ({series key: [part info]}, {series as written: key}, error) - every
-    InvenTree part whose Contact Series is one of these, compared OMG's way
+    ({series key: [part info + series_keys]}, {series as written: key}, error) - every
+    InvenTree part whose Contact Series is (or, a seal listing several, includes) one of these, compared OMG's way
     (one call: OMG's norm_series for the wanted series and every Contact
     Series in use). The panel matches by these keys - it has no rule of
     its own.
@@ -438,21 +449,23 @@ def _parts_of_series(config, series_list):
         return {}, {}, None
     pairs = list(Parameter.objects.filter(template__name__iexact=name, model_type=_part_content_type())
                  .values_list("model_id", "data"))
-    answers, error = omg_rules(norm_series=sorted({str(v) for v in wanted_raw} | {str(d) for _pk, d in pairs}))
+    items = {str(v) for v in wanted_raw} | {i for _pk, d in pairs for i in split_series(d)}
+    answers, error = omg_rules(norm_series=sorted(items))
     if error:
         return {}, {}, error
     keys = answers.get("norm_series") or {}
     wanted = {keys.get(str(s)) for s in wanted_raw} - {None, ""}
-    pks_by_series = {}
-    for pk, data in pairs:
-        key = keys.get(str(data))
-        if key in wanted:
-            pks_by_series.setdefault(key, []).append(pk)
+    pks_by_series, series_of = {}, dict(pairs)
+    for pk, data in pairs:                      # a seal listing several series: under each of them
+        for key in dict.fromkeys(keys.get(i) for i in split_series(data)):
+            if key in wanted:
+                pks_by_series.setdefault(key, []).append(pk)
     result = {}
     parts = {p.pk: p for p in Part.objects.filter(pk__in=[pk for pks in pks_by_series.values() for pk in pks],
                                                  active=True)}
     for key, pks in pks_by_series.items():
-        result[key] = [{**_part_info(parts[pk], config), "series_key": key} for pk in pks if pk in parts]
+        result[key] = [{**_part_info(parts[pk], config),
+                        "series_keys": [keys.get(i, "") for i in split_series(series_of[pk])]} for pk in pks if pk in parts]
     return result, keys, None
 
 
@@ -470,14 +483,14 @@ def cavity_state(part, config, extra_series=None):
     by_series, series_keys, error = _parts_of_series(config, series)
     if error:
         return None, error
-    related_keys = {p["series"] for p in related if p["series"]} - set(series_keys)
+    related_keys = {i for p in related for i in split_series(p["series"])} - set(series_keys)
     if related_keys:
         answers2, error = omg_rules(norm_series=sorted(related_keys))
         if error:
             return None, error
         series_keys.update(answers2.get("norm_series") or {})
-    for p in related:
-        p["series_key"] = series_keys.get(p["series"], "")
+    for p in related:                           # a seal can go with several series, its own first
+        p["series_keys"] = [series_keys.get(i, "") for i in split_series(p["series"])]
     # several related parts fitting a range equally with nothing preferred: OMG says where (part_choices)
     preferred_name = _role_template(config, "connector.preferred_parts")
     preferred = (get_part_parameter_str(part, preferred_name) if preferred_name else None) or ""

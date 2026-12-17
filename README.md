@@ -106,7 +106,7 @@ click did:
 
 ```bash
 nano /etc/inventree/plugins.txt
-# add this line - pinned to a release tag (see "Releasing and deploying"):
+# add this line - pinned to a release tag (see "Releasing and updating the server"):
 inventree-omg-harness-import @ git+https://github.com/SXSLYDA/inventree_omg_plugin.git@v0.2.0
 
 inventree run invoke update
@@ -130,56 +130,42 @@ stops with "No matching distribution found for inventree-mouser" (and
 After it finishes, go to Settings → Plugins, find OmgHarnessImport and
 **Mouser Integration**, and activate both.
 
-## Releasing and deploying
+## Releasing and updating the server
 
 Releases are git tags (`vX.Y.Z`). The server's `plugins.txt` pins the plugin
-to one, and only a pushed tag deploys - a push to `master` or a branch never
-reaches InvenTree on its own.
+to one. Nothing updates InvenTree by itself - not a push, not a tag: you update
+the server by hand when you're ready (below).
 
 ### Release (Windows / PyCharm)
 
 1. Note what changed under `## Unreleased` in `CHANGELOG.md` as you work
    (say when a release adds a migration).
 2. Run `.\build-and-bump.ps1` (patch), `-Bump minor`, `-Bump major` or
-   `-Version X.Y.Z`. It builds the panels (`-SkipBuild` if none changed), moves
-   checks the Python compiles,
-   bumps `omg_import_plugin/version.py`, stamps the changelog and installs the
-   release-tag git hook. It doesn't commit or push.
+   `-Version X.Y.Z`. It builds the panels (`-SkipBuild` if none changed),
+   checks the Python compiles, bumps `omg_import_plugin/version.py`, stamps the
+   changelog and installs the release-tag git hook. It doesn't commit or push.
 3. Review and commit (PyCharm: Commit). The hook tags that commit `vX.Y.Z` -
    it prints "tagged this commit vX.Y.Z".
 4. Push with **"Push tags"** ticked (All) - PyCharm's push window lists commits
-   only, the tag goes with them. Terminal: `git push origin master vX.Y.Z`. The
-   tag is what releases: a commit pushed without it changes nothing on the server.
+   only, the tag goes with them. Terminal: `git push origin master vX.Y.Z`.
+5. Update the server to the tag (below).
 
 Running the script twice is safe: before you commit it re-uses the version it
 bumped (it only rebuilds); after you commit but before you push, or with nothing
 new since the last release, it stops and tells you what to do.
 
-### What CI does with the tag (`.github/workflows/ci.yml`)
+### What CI does (`.github/workflows/ci.yml`)
 
 - Every push and pull request: all Python files must compile, and
   `tools/server-update.sh` must pass shellcheck.
 - A `vX.Y.Z` tag, after those checks: the tag must match `version.py` and have
-  a `CHANGELOG.md` section; a GitHub release is published with that section as
-  its notes; and the server is updated to the tag over SSH with
-  `tools/server-update.sh`.
-- Re-run either for an existing tag: Actions -> CI -> Run workflow ->
-  `release_tag`.
+  a `CHANGELOG.md` section, and a GitHub release is published with that section
+  as its notes.
+- Re-run for an existing tag: Actions -> CI -> Run workflow -> `release_tag`.
 
-The deploy uses the same three secrets the old `deploy.yml` did
-(`INVENTREE_HOST`, `INVENTREE_SSH_USER`, `INVENTREE_SSH_KEY`) - see "SSH key
-setup" below. Optional:
+CI never connects to the server.
 
-| Setting | Where | What for |
-|---|---|---|
-| `INVENTREE_SSH_KNOWN_HOSTS` secret | Secrets | Output of `ssh-keyscan <host>`, so CI checks it's really your server (otherwise it trusts the key it first sees, with a warning) |
-| `OMG_PLUGIN_DEPLOY` = `false` variable | Variables | Switch the server deploy off (releases are still published) |
-| Required reviewer on the `inventree-production` environment | Settings -> Environments | An "Approve" button before each deploy |
-
-The SSH user must be `root` or have passwordless `sudo` (the update restarts
-InvenTree).
-
-### Updating the server by hand
+### Updating the server
 
 Install the update script once on the server:
 
@@ -204,23 +190,9 @@ confirms the installed version. If the update fails, `plugins.txt` is put back.
 Rolling back doesn't undo a newer release's migrations - check the changelog
 first.
 
-### SSH key setup (once)
-
-1. Generate a dedicated key pair (not a personal one), outside this repo:
-
-   ```powershell
-   ssh-keygen -t ed25519 -f github-deploy-key -N ""
-   ```
-
-2. Append `github-deploy-key.pub` to the server user's
-   `~/.ssh/authorized_keys` (`root` on this droplet).
-3. Repo -> Settings -> Secrets and variables -> Actions -> New repository
-   secret: `INVENTREE_HOST` (IP or domain), `INVENTREE_SSH_USER` (`root`),
-   `INVENTREE_SSH_KEY` (the whole private key file).
-
 ### inventree-mouser
 
-The Mouser plugin releases and deploys on its own (its own `build-and-bump.ps1`,
+The Mouser plugin releases on its own (its own `build-and-bump.ps1`,
 tag, and `sudo inventree-mouser-update`, which moves its line in `plugins.txt`).
 This plugin's `setup.py` only says `inventree-mouser>=X.Y.Z` - a git pin there would
 make pip refuse every other Mouser version. Raise that minimum only when this
@@ -290,7 +262,7 @@ Fix: force a real reinstall, bypassing the version-match skip:
 
 **Solved for good by release tags**: `plugins.txt` pins
 `...inventree_omg_plugin.git@vX.Y.Z`, and each release is a new tag - a new
-install link - so pip always reinstalls (see "Releasing and deploying"). The
+install link - so pip always reinstalls (see "Releasing and updating the server"). The
 bare repo URL is what let pip skip updates.
 
 ### 4. Two separate credentials, easy to conflate

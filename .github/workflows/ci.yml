@@ -4,22 +4,13 @@ name: CI
 # server update script must pass shellcheck.
 #
 # On a release tag (vX.Y.Z, made by build-and-bump.ps1) it also checks the tag
-# matches omg_import_plugin/version.py and CHANGELOG.md, publishes a GitHub release
-# with that version's CHANGELOG.md notes, and updates InvenTree to that exact tag.
+# matches omg_import_plugin/version.py and CHANGELOG.md, and publishes a GitHub
+# release with that version's CHANGELOG.md notes.
 #
-# Pushes to master or a branch DON'T deploy any more (deploy.yml used to, on every
-# push to master - with an unpinned plugins.txt line pip often skipped the update).
-# Only a tag reaches the server.
+# Nothing here touches the server: InvenTree is updated by hand, when you choose,
+# with tools/server-update.sh (README "Updating the server").
 #
-# Server deploy (on by default - it replaces deploy.yml and uses its secrets):
-#   Settings -> Secrets and variables -> Actions
-#     Secrets:   INVENTREE_HOST, INVENTREE_SSH_KEY (as before), INVENTREE_SSH_USER (blank = root),
-#                INVENTREE_SSH_KNOWN_HOSTS (output of: ssh-keyscan <host>) - recommended
-#     Variables: OMG_PLUGIN_DEPLOY = false   to switch the deploy off
-#   Settings -> Environments -> inventree-production: add yourself as a required
-#   reviewer to get an "Approve" button before each deploy (optional).
-#
-# To publish a release / redeploy for an existing tag:
+# To publish a release for an existing tag:
 #   Actions -> CI -> Run workflow -> enter the tag in "release_tag".
 
 on:
@@ -28,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Publish a GitHub release and deploy this existing tag (e.g. v0.2.0). Leave empty for a normal run."
+        description: "Publish a GitHub release for this existing tag (e.g. v0.2.0). Leave empty for a normal run."
         required: false
         default: ""
 
@@ -96,53 +87,3 @@ jobs:
           fi
           # (no --latest: gh marks the newest version "Latest" by itself; --latest=auto isn't accepted)
           gh release create "$TAG" --title "inventree_omg_plugin $TAG" --notes-file notes.md --verify-tag
-
-  # Updates InvenTree to the release tag (tools/server-update.sh: backup, pin
-  # plugins.txt to the tag, invoke update, restart, confirm the installed version).
-  deploy:
-    needs: [check]
-    if: (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')) && vars.OMG_PLUGIN_DEPLOY != 'false'
-    runs-on: ubuntu-latest
-    environment: inventree-production
-    concurrency:
-      group: inventree-deploy
-      cancel-in-progress: false
-    env:
-      TAG: ${{ inputs.release_tag || github.ref_name }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.release_tag || github.ref }}
-      - name: SSH key
-        env:
-          SSH_KEY: ${{ secrets.INVENTREE_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.INVENTREE_SSH_KNOWN_HOSTS }}
-        run: |
-          install -m 700 -d ~/.ssh
-          [ -n "$SSH_KEY" ] || { echo "::error::The INVENTREE_SSH_KEY secret is empty or not set for this repo"; exit 1; }
-          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          if [ -n "$KNOWN_HOSTS" ]; then
-            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-            echo "HOST_CHECK=yes" >> "$GITHUB_ENV"
-          else
-            # No pinned key: accept the server's key on this first connection
-            # (ssh's accept-new) - ssh-keyscan here failed the job outright.
-            echo "::warning::INVENTREE_SSH_KNOWN_HOSTS not set - trusting the server's key on first sight"
-            echo "HOST_CHECK=accept-new" >> "$GITHUB_ENV"
-          fi
-      - name: Update the server to ${{ env.TAG }}
-        env:
-          HOST: ${{ secrets.INVENTREE_HOST }}
-          SSH_USER: ${{ secrets.INVENTREE_SSH_USER }}
-        run: |
-          # secrets pasted with a stray space / newline break the address
-          HOST="$(printf '%s' "$HOST" | tr -d '[:space:]')"
-          SSH_USER="$(printf '%s' "$SSH_USER" | tr -d '[:space:]')"
-          # INVENTREE_SSH_USER not set = root, as the old deploy.yml (appleboy/ssh-action) assumed
-          SSH_USER="${SSH_USER:-root}"
-          [ -n "$HOST" ] || { echo "::error::The INVENTREE_HOST secret is empty or not set for this repo"; exit 1; }
-          # root runs it directly; any other user needs passwordless sudo
-          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking="$HOST_CHECK" \
-            "$SSH_USER@$HOST" \
-            "if [ \"\$(id -u)\" -eq 0 ]; then bash -s -- '${TAG}'; else sudo -n bash -s -- '${TAG}'; fi" < tools/server-update.sh

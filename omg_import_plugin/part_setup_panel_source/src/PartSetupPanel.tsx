@@ -888,7 +888,8 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
         setValues((old) => {
             const now = (old[target.role] || '').split(/[,;]/).map((v) => v.trim()).filter(Boolean);
             if (target.then) return old;
-            return { ...old, [target.role]: field?.per_item ? [...new Set([...now, answer.value])].join(', ') : answer.value };
+            const several = field?.per_item && !(target.role === 'part.contact_series' && componentType !== 'Seal');
+            return { ...old, [target.role]: several ? [...new Set([...now, answer.value])].join(', ') : answer.value };
         });
         target.then?.(answer.value);
         if (answer.values?.length) listChanged(target.list, answer.values);
@@ -941,7 +942,9 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
         // Several values from OMG's list, as many as fit: Exit Direction ("Up, Down") on any part - a boot, a
         // backshell or a connector with its own; Connector Series on an accessory ("DT, DTM" - a connector has one)
         const listValues = field.choices.length ? field.choices : (field.suggestions || []);
-        const several = field.per_item && (role !== 'connector.series' || (state.accessory_types || []).includes(componentType));
+        // a seal's Contact Series can list several ("BDK 2.8, MCP 2.8" - the one it's made for first); contacts and blanks one
+        const several = field.per_item && (role === 'connector.series' ? (state.accessory_types || []).includes(componentType)
+            : role === 'part.contact_series' ? componentType === 'Seal' : true);
         if (several && listValues.length) {
             const picked = value.split(/[,;]/).map((v) => v.trim()).filter(Boolean);
             const data = [...new Set([...picked.filter((v) => !listValues.includes(v)), ...listValues])];
@@ -1056,7 +1059,8 @@ interface PartInfo {
     ipn: string;
     description: string;
     component_type: string;
-    series: string;
+    series: string;                         // Contact Series as written - a seal can list several, its own first
+    series_keys?: string[];                 // OMG's comparison key of each
     thumbnail?: string;
     [key: string]: any;
 }
@@ -1298,7 +1302,8 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
     };
     const relatedOfSeries = (names: string[], type: string) => {
         const keys = new Set(names.map((s) => keyOf(s)));
-        return Object.values(relatedParts).filter((p) => related.has(p.pk) && keys.has(p.series_key || `raw:${p.series}`)
+        return Object.values(relatedParts).filter((p) => related.has(p.pk)
+            && (p.series_keys?.length ? p.series_keys : [`raw:${p.series}`]).some((k) => keys.has(k))
             && (p.component_type || '').toLowerCase() === type.toLowerCase());
     };
     const starred = (p: PartInfo) => stars.has(nameKey(p.name)) || (!!p.ipn && stars.has(nameKey(p.ipn)));

@@ -6,6 +6,11 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
+## 0.6.39 — 2026-12-17
+
+- **A seal can go with several series** (OMG Setup): a Seal's Contact Series is a multi-select - the series it's made for first, then any it also fits (BDK 2.8, MCP 2.8). The Cavities tab counts it for every series it lists, Relate by series offers it to their connectors, and where a series' own seal fits as well OMG picks the own one. Contacts and blanks keep one. Needs OMG v222. Panel change - build without `-SkipBuild`.
+- **No automatic deploy**: CI no longer updates the InvenTree server when a release tag is pushed - it still checks the code and publishes the GitHub release. Update the server by hand with `sudo inventree-omg-update vX.Y.Z` (README "Updating the server"). The deploy secrets (`INVENTREE_HOST`, `INVENTREE_SSH_USER`, `INVENTREE_SSH_KEY`, `INVENTREE_SSH_KNOWN_HOSTS`), the `OMG_PLUGIN_DEPLOY` variable and the `inventree-production` environment are no longer used.
+
 ## 0.6.38 — 2026-12-17
 
 - **Cavities counted** (OMG Setup > Cavities): each range says how many cavities it names (1-12: 12, A-H: 8 - every letter, so a housing that skips I is typed A-H, J-K), and a line under the cavity boxes adds them up against the ways OMG's library reads from the part number (DT06-12SA: 12) - orange when they don't match. Needs OMG v221. Panel change - build without `-SkipBuild`.

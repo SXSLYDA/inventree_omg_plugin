@@ -35,9 +35,9 @@
 # Why a tag: the server's plugins.txt pins the plugin to a release tag
 # (...inventree_omg_plugin.git@vX.Y.Z). A new tag is a new install link, so pip
 # really reinstalls - the bare repo URL let pip skip the update whenever it thought
-# that URL was "already installed" (README "Known issue #3"). And only tags deploy:
-# CI publishes the GitHub release and updates the server when a tag is pushed, so a
-# push to master or a branch never reaches InvenTree on its own.
+# that URL was "already installed" (README "Known issue #3"). CI publishes the GitHub
+# release when a tag is pushed; the server is only updated by hand
+# (sudo inventree-omg-update vX.Y.Z - README "Updating the server").
 #
 # Works in Windows PowerShell 5.1 (PyCharm's terminal) and PowerShell 7.
 # Keep this file plain ASCII: 5.1 reads BOM-less scripts as ANSI.
@@ -349,7 +349,7 @@ Write-Host "   (PyCharm's push window lists commits only - the tag is sent witho
 Write-Host "   Check it reached GitHub (prints a line ending in refs/tags/$tag):"
 Write-Host "     git ls-remote --tags origin $tag"
 Write-Host ""
-Write-Host "3. On the server:  sudo inventree-omg-update"
+Write-Host "3. Update the server yourself - nothing does it for you:  sudo inventree-omg-update $tag"
 Write-Host "   (installs the newest release tag - moves plugins.txt to ...inventree_omg_plugin.git@$tag )"
 Write-Host ""
 Write-Host "Running this again before you commit is fine - it keeps $newVersion and only rebuilds."

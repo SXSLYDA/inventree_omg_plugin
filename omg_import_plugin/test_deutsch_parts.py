@@ -142,3 +142,13 @@ class MapKindsTests(unittest.TestCase):
         self.assertEqual(sorted(p['name'] for p in out[0]['add']), ['SS-P', 'SS-S'])      # both kinds offered
         self.assertEqual(out[0]['takes'] + 's', 'pins and sockets')
 
+
+
+class SplitSeriesTests(unittest.TestCase):
+    """A seal's Contact Series can list several, its own first - split as OMG does."""
+
+    def test_split(self):
+        from .part_setup import split_series
+        self.assertEqual(split_series('MCP 2.8, BDK 2.8 / BSK 2.8'), ['MCP 2.8', 'BDK 2.8 / BSK 2.8'])
+        self.assertEqual(split_series('"DT-16" | DTM-20 + DT-16'), ['DT-16', 'DTM-20'])
+        self.assertEqual(split_series(''), [])
