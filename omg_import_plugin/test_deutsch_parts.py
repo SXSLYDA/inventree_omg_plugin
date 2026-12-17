@@ -109,6 +109,8 @@ class RelateBySeriesTests(unittest.TestCase):
         out = plan(connectors, by_key, keys)
         self.assertEqual([o['part']['pk'] for o in out], [1])          # 2 has both; 3 is a splice plug
         self.assertEqual([p['pk'] for p in out[0]['add']], [11])
+        ignored = plan(connectors, by_key, keys, ignored={(1, 11)})     # "Not a match": not offered again
+        self.assertEqual(ignored, [])
 
 
 if __name__ == '__main__':

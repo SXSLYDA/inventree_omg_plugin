@@ -228,3 +228,29 @@ class OmgSyncPending(models.Model):
 
     def __str__(self):
         return f"{self.part} - OMG not updated"
+
+
+class OmgDismissed(models.Model):
+    """
+    A suggestion a person said doesn't fit, so the OMG Parts dashboard item stops offering it:
+      relate  part (a connector) and other (a contact / seal / blank) - Relate by series won't offer other again
+      series  part (a seal / blank / boot ...) and value (a series) - Share series won't offer to add it again
+    Brought back from the same tab ("Show ignored").
+    """
+    RELATE, SERIES = "relate", "series"
+    kind = models.CharField(max_length=10, choices=[(RELATE, "Relate by series"), (SERIES, "Share series")])
+    part = models.ForeignKey("part.Part", on_delete=models.CASCADE, related_name="+")
+    other = models.ForeignKey("part.Part", null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    value = models.CharField(max_length=200, blank=True, default="")
+    created_by = models.ForeignKey("auth.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        app_label = "omg_import_plugin"
+        verbose_name = "Ignored suggestion"
+        verbose_name_plural = "Ignored suggestions"
+        constraints = [models.UniqueConstraint(fields=["kind", "part", "other", "value"],
+                                               name="omg_dismissed_once")]
+
+    def __str__(self):
+        return f"{self.get_kind_display()}: {self.part} - {self.other or self.value}"

@@ -12,7 +12,14 @@ specific admin screen.
 
 from django.contrib import admin
 
-from .models import HarnessImportJob, ImportBatch, OmgSyncPending, OmgUserCredential, UnresolvedImportItem
+from .models import (
+    HarnessImportJob,
+    ImportBatch,
+    OmgDismissed,
+    OmgSyncPending,
+    OmgUserCredential,
+    UnresolvedImportItem,
+)
 
 
 @admin.register(ImportBatch)
@@ -63,3 +70,10 @@ class OmgSyncPendingAdmin(admin.ModelAdmin):
     search_fields = ["part__name", "part__IPN", "error"]
     readonly_fields = ["first_failed", "last_attempt"]
 
+
+@admin.register(OmgDismissed)
+class OmgDismissedAdmin(admin.ModelAdmin):
+    """Suggestions people said don't fit (Relate by series / Share series) - delete one to have it offered again."""
+    list_display = ["kind", "part", "other", "value", "created_by", "created_at"]
+    list_filter = ["kind"]
+    search_fields = ["part__name", "other__name", "value"]

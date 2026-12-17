@@ -9,6 +9,9 @@ norm_series call for everything) it isn't related to yet, for a person to tick a
   preview(config) -> {'items': [{part: {pk, name, description}, series: [..], add: [part info]}], 'skipped': [..]}
   apply(config, items) -> relates the ticked parts: [{part, add: [pks]}] -> {'related': n, 'connectors': n}
 
+A pair a person said doesn't fit ("Not a match" - dismissed.py, models.OmgDismissed) isn't offered again; preview
+lists them as 'ignored' so they can be brought back.
+
 Pins and sockets don't swap: a contact is only offered to a connector that takes its kind - each Cavity Map range's
 pins / sockets, else what OMG's library says its part number takes (DT04 pins, DRC16-40S sockets - one call for
 every connector), else its Side (Receptacles pins, Plugs sockets). A contact or connector
@@ -51,12 +54,12 @@ def map_series(text):
     return out
 
 
-def plan(connectors, by_key, keys):
+def plan(connectors, by_key, keys, ignored=frozenset()):
     """
     [{part, series, add}] - for each connector {pk, name, description, map, related: {pks}, takes (what OMG's
     library says its part number takes), side} the parts of its
-    series (by_key: {series key: [part info]}, keys: {series as written: key}) it isn't related to yet.
-    Pure - no InvenTree.
+    series (by_key: {series key: [part info]}, keys: {series as written: key}) it isn't related to yet - but not
+    a pair in ignored {(connector pk, part pk)}. Pure - no InvenTree.
     """
     out = []
     for c in connectors:
@@ -78,7 +81,7 @@ def plan(connectors, by_key, keys):
                     if p['pk'] in c['related']:
                         wrong.append(p)         # already related the wrong way round - for a person to undo
                     continue                    # a pin for a socket housing, or the other way round
-                if p['pk'] in c['related']:
+                if p['pk'] in c['related'] or (c['pk'], p['pk']) in ignored:
                     continue
                 wanted.append({**p, 'kind': kind,
                                'unsure': p.get('component_type') == 'Contact' and not (kind and takes)})
@@ -125,7 +128,7 @@ def preview(config):
     connectors = _connectors(config)
     all_series = sorted({s for c in connectors for s in map_series(c['map'])})
     if not all_series:
-        return {'error': None, 'items': [], 'connectors_checked': len(connectors), 'skipped': []}
+        return {'error': None, 'items': [], 'connectors_checked': len(connectors), 'skipped': [], 'ignored': []}
     by_key, keys, error = _parts_of_series(config, all_series)
     if error:
         return {'error': error, 'items': []}
@@ -135,7 +138,9 @@ def preview(config):
         return {'error': error, 'items': []}
     for c in connectors:
         c['takes'] = said.get(c['name'], '')
-    return {'error': None, 'items': plan(connectors, by_key, keys), 'connectors_checked': len(connectors),
+    from .dismissed import ignored, listing
+    return {'error': None, 'items': plan(connectors, by_key, keys, ignored('relate')),
+            'connectors_checked': len(connectors), 'ignored': listing('relate'),
             'skipped': [c['name'] for c in connectors if deutsch_special(c['name'])]}
 
 

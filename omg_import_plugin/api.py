@@ -406,6 +406,70 @@ class RelateSeriesView(APIView):
             return Response({"detail": error}, status=status.HTTP_400_BAD_REQUEST)
         return Response(apply(config, items))
 
+
+class SeriesShareView(APIView):
+    """
+    The OMG Parts widget's "Share series" step (series_share.py).
+    GET  /plugin/omg-harness-import/series-share/ - seals, blanks and accessories of one family (type and first
+         series) and the series others of it also fit that they don't list. Writes nothing.
+    POST /plugin/omg-harness-import/series-share/ {"items": [{part, add: [series]}]} - add the ticked series to
+         each part's own list. Needs permission to change parts.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from plugin.registry import registry
+
+        from .part_setup import omg_part_config
+        from .series_share import preview
+        config, error = omg_part_config(registry.get_plugin("omg-harness-import"))
+        if error:
+            return Response({"error": error, "items": [], "ignored": [], "checked": 0})
+        return Response(preview(config))
+
+    def post(self, request):
+        from plugin.registry import registry
+
+        from .part_setup import omg_part_config
+        from .series_share import apply
+        if not (request.user.is_superuser or request.user.has_perm("part.change_part")):
+            return Response({"detail": "You don't have permission to change parts."}, status=status.HTTP_403_FORBIDDEN)
+        items = request.data.get("items") or []
+        if not isinstance(items, list) or not items:
+            return Response({"detail": "Tick at least one series to add."}, status=status.HTTP_400_BAD_REQUEST)
+        config, error = omg_part_config(registry.get_plugin("omg-harness-import"))
+        if error:
+            return Response({"detail": error}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(apply(config, items))
+
+
+class DismissedView(APIView):
+    """
+    Suggestions a person said don't fit (dismissed.py, models.OmgDismissed).
+    POST /plugin/omg-harness-import/dismissed/ {"kind": "relate", "rows": [{part, other}]}
+                                             or {"kind": "series", "rows": [{part, value}]}   - "Not a match"
+                                             or {"restore": [id]}                             - offer it again
+    Needs permission to change parts.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        from .dismissed import ignore, restore
+        from .models import OmgDismissed
+        if not (request.user.is_superuser or request.user.has_perm("part.change_part")):
+            return Response({"detail": "You don't have permission to change parts."}, status=status.HTTP_403_FORBIDDEN)
+        if "restore" in request.data:
+            ids = request.data.get("restore")
+            if not isinstance(ids, list):
+                return Response({"detail": "restore must be a list."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"restored": restore(ids)})
+        kind = request.data.get("kind")
+        rows = request.data.get("rows")
+        if kind not in (OmgDismissed.RELATE, OmgDismissed.SERIES) or not isinstance(rows, list) or not rows:
+            return Response({"detail": "Say what to ignore."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"ignored": ignore(kind, rows, request.user)})
+
+
 class DataCheckView(APIView):
     """
     GET /plugin/omg-harness-import/data-check/[?refresh=1][&part=<pk>]
@@ -724,6 +788,8 @@ urlpatterns = [
     path("pending-parts/", PendingPartsView.as_view(), name="omg-pending-parts"),
     path("data-check/", DataCheckView.as_view(), name="omg-data-check"),
     path("relate-series/", RelateSeriesView.as_view(), name="omg-relate-series"),
+    path("series-share/", SeriesShareView.as_view(), name="omg-series-share"),
+    path("dismissed/", DismissedView.as_view(), name="omg-dismissed"),
     path("bulk-fill/", BulkFillView.as_view(), name="omg-bulk-fill"),
     path("harness-search/", HarnessSearchProxyView.as_view(), name="omg-harness-search"),
     path("import-harness/", HarnessImportView.as_view(), name="omg-import-harness"),

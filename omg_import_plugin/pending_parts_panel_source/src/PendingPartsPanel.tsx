@@ -533,7 +533,56 @@ interface RelateItem {
     add: RelatePart[];
     wrong: { pk: number; name: string }[];
 }
-interface RelatePreview { items: RelateItem[]; connectors_checked: number; skipped: string[]; }
+interface Dismissed { id: number; part: { pk: number; name: string }; other: { pk: number; name: string } | null; value: string; }
+interface RelatePreview { items: RelateItem[]; connectors_checked: number; skipped: string[]; ignored: Dismissed[]; }
+const DISMISSED_URL = '/plugin/omg-harness-import/dismissed/';
+
+// The suggestions someone said don't fit ("Not a match") - kept out of the list until brought back here
+function IgnoredList({ context, rows, onChange }: { context: InvenTreePluginContext; rows: Dismissed[]; onChange: () => void }) {
+    const [busy, setBusy] = useState<number | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    if (!rows.length) return null;
+    const restore = async (id: number) => {
+        setBusy(id);
+        setError(null);
+        try {
+            await context.api.post(DISMISSED_URL, { restore: [id] }, { timeout: WRITE_TIMEOUT_MS });
+            onChange();
+        } catch (err) {
+            setError(apiError(err, "Couldn't bring it back."));
+        } finally {
+            setBusy(null);
+        }
+    };
+    return (
+        <Accordion variant="contained" chevronPosition="left">
+            <Accordion.Item value="ignored">
+                <Accordion.Control py={2}><Text size="xs" c="dimmed">Not a match - not offered again ({rows.length})</Text></Accordion.Control>
+                <Accordion.Panel>
+                    {error && <Alert color="red" p="xs">{error}</Alert>}
+                    <Table verticalSpacing={2}>
+                        <Table.Tbody>
+                            {rows.map((r) => (
+                                <Table.Tr key={r.id}>
+                                    <Table.Td><Text size="xs">{r.part.name}</Text></Table.Td>
+                                    <Table.Td><Text size="xs">{r.other ? r.other.name : r.value}</Text></Table.Td>
+                                    <Table.Td w={90}>
+                                        <Button size="compact-xs" variant="subtle" loading={busy === r.id} onClick={() => restore(r.id)}>Offer again</Button>
+                                    </Table.Td>
+                                </Table.Tr>
+                            ))}
+                        </Table.Tbody>
+                    </Table>
+                </Accordion.Panel>
+            </Accordion.Item>
+        </Accordion>
+    );
+}
+
+// "Not a match" for the ticked ones - saved, so they aren't offered again
+async function postIgnore(context: InvenTreePluginContext, kind: 'relate' | 'series', rows: object[]) {
+    await context.api.post(DISMISSED_URL, { kind, rows }, { timeout: WRITE_TIMEOUT_MS });
+}
 
 // key of one connector - part pair
 const pairKey = (connector: number, part: number) => `${connector}:${part}`;
@@ -545,6 +594,7 @@ function RelateBySeries({ context, refreshKey = 0 }: { context: InvenTreePluginC
     const [picked, setPicked] = useState<Set<string>>(new Set());
     const [applying, setApplying] = useState(false);
     const [result, setResult] = useState<{ related: number; connectors: number } | null>(null);
+    const [ignoring, setIgnoring] = useState(false);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -589,6 +639,21 @@ function RelateBySeries({ context, refreshKey = 0 }: { context: InvenTreePluginC
         }
     };
 
+    const runIgnore = async () => {
+        setIgnoring(true);
+        setResult(null);
+        try {
+            const rows = items.flatMap((i) => i.add.filter((p) => picked.has(pairKey(i.part.pk, p.pk)))
+                .map((p) => ({ part: i.part.pk, other: p.pk })));
+            await postIgnore(context, 'relate', rows);
+            await load();
+        } catch (err) {
+            setError(apiError(err, "Couldn't save them as not a match."));
+        } finally {
+            setIgnoring(false);
+        }
+    };
+
     if (!preview) {
         return (
             <Stack gap="xs">
@@ -606,7 +671,7 @@ function RelateBySeries({ context, refreshKey = 0 }: { context: InvenTreePluginC
         <Stack gap="xs">
             <Group justify="space-between">
                 <Text size="xs" c="dimmed">
-                    {items.length} of {preview.connectors_checked} mapped connectors are missing parts of their series - tick the ones that really fit (nothing is ticked to start).
+                    {items.length} of {preview.connectors_checked} mapped connectors are missing parts of their series - tick the ones that really fit (nothing is ticked to start), or tick the ones that don't and say "Not a match".
                 </Text>
                 <Tooltip label="Look again"><ActionIcon variant="subtle" onClick={load} loading={loading}><IconRefresh size={16} /></ActionIcon></Tooltip>
             </Group>
@@ -659,11 +724,168 @@ function RelateBySeries({ context, refreshKey = 0 }: { context: InvenTreePluginC
                     </Table.Tbody>
                 </Table>
             </div>
+            <IgnoredList context={context} rows={preview.ignored || []} onChange={load} />
             <Group style={STICKY_BAR}>
-                <Button size="xs" onClick={runApply} loading={applying} disabled={!picked.size}>
+                <Button size="xs" onClick={runApply} loading={applying} disabled={!picked.size || ignoring}>
                     Relate {picked.size} {picked.size === 1 ? 'part' : 'parts'}
                 </Button>
+                <Tooltip label="The ticked parts don't go with that connector - stop offering them (brought back from the list above)">
+                    <Button size="xs" variant="light" color="gray" onClick={runIgnore} loading={ignoring} disabled={!picked.size || applying}>
+                        Not a match ({picked.size})
+                    </Button>
+                </Tooltip>
             </Group>
+        </Stack>
+    );
+}
+
+const SHARE_URL = '/plugin/omg-harness-import/series-share/';
+interface ShareItem {
+    part: { pk: number; name: string; description: string };
+    type: string;
+    listed: string[];
+    add: { series: string; from: string[] }[];
+}
+interface SharePreview { items: ShareItem[]; ignored: Dismissed[]; checked: number; error?: string | null; }
+const shareKey = (part: number, series: string) => `${part}|${series}`;
+
+// Seals, blanks and accessories of one family (same type, made for the same series) - when one also fits another
+// series, offer it to the rest ("Seal B fits BDK 2.8 and MCP 2.8 - add MCP 2.8 to Seal A as well?")
+function ShareSeries({ context, refreshKey = 0, onShared }: { context: InvenTreePluginContext; refreshKey?: number; onShared?: () => void }) {
+    const [preview, setPreview] = useState<SharePreview | null>(null);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [picked, setPicked] = useState<Set<string>>(new Set());
+    const [busy, setBusy] = useState<'apply' | 'ignore' | null>(null);
+    const [result, setResult] = useState<{ parts: number; added: number } | null>(null);
+
+    const load = useCallback(async () => {
+        setLoading(true);
+        setError(null);
+        try {
+            const response = await context.api.get(SHARE_URL, { timeout: READ_TIMEOUT_MS });
+            if (response.data.error) throw new Error(response.data.error);
+            setPreview(response.data);
+            setPicked(new Set());
+        } catch (err) {
+            setError(apiError(err, "Couldn't look for series to share."));
+        } finally {
+            setLoading(false);
+        }
+    }, [context.api]);
+
+    // biome-ignore lint/correctness/useExhaustiveDependencies: only when a fill was saved
+    useEffect(() => { if (refreshKey && preview) load(); }, [refreshKey]);
+
+    const items = preview?.items || [];
+    const toggle = (keys: string[], on: boolean) => setPicked((old) => {
+        const next = new Set(old);
+        keys.forEach((k) => (on ? next.add(k) : next.delete(k)));
+        return next;
+    });
+    const chosen = () => items
+        .map((i) => ({ part: i.part.pk, add: i.add.filter((a) => picked.has(shareKey(i.part.pk, a.series))).map((a) => a.series) }))
+        .filter((i) => i.add.length);
+
+    const run = async (what: 'apply' | 'ignore') => {
+        setBusy(what);
+        setResult(null);
+        setError(null);
+        try {
+            if (what === 'apply') {
+                const response = await context.api.post(SHARE_URL, { items: chosen() }, { timeout: WRITE_TIMEOUT_MS });
+                setResult(response.data);
+                onShared?.();                // Relate by series goes by these series - it looks again
+            } else {
+                await postIgnore(context, 'series', chosen().flatMap((i) => i.add.map((value) => ({ part: i.part, value }))));
+            }
+            await load();
+        } catch (err) {
+            setError(apiError(err, what === 'apply' ? 'Adding the series failed.' : "Couldn't save them as not a match."));
+        } finally {
+            setBusy(null);
+        }
+    };
+
+    const help = 'A seal, blank or accessory can list several series - the one it\'s made for first, then others it also fits ("BDK 2.8, MCP 2.8"). Parts of one family - the same Component Type, made for the same series - usually fit the same others in every size, so when Seal B lists MCP 2.8 and Seal A doesn\'t, this offers adding MCP 2.8 to Seal A. Seals and blanks share their Contact Series, accessories (boots ...) their Connector Series. Nothing is ticked to start; "Not a match" stops one being offered again. Nothing is taken off a part.';
+
+    if (!preview) {
+        return (
+            <Stack gap="xs">
+                <Group gap={6} wrap="nowrap">
+                    <Text size="sm">Offer each seal, blank and accessory the other series its family also fits.</Text>
+                    <Help text={help} />
+                </Group>
+                {error && <Alert color="red">{error}</Alert>}
+                <Group><Button size="xs" onClick={load} loading={loading}>Find series to share</Button></Group>
+            </Stack>
+        );
+    }
+
+    return (
+        <Stack gap="xs">
+            <Group justify="space-between" wrap="nowrap">
+                <Group gap={6} wrap="nowrap">
+                    <Text size="xs" c="dimmed">
+                        {items.length ? `${items.length} of ${preview.checked} parts could take series others of their family fit - tick what's true.`
+                            : `Every family of the ${preview.checked} seals, blanks and accessories lists the same series.`}
+                    </Text>
+                    <Help text={help} />
+                </Group>
+                <Tooltip label="Look again"><ActionIcon variant="subtle" onClick={load} loading={loading}><IconRefresh size={16} /></ActionIcon></Tooltip>
+            </Group>
+            {error && <Alert color="red">{error}</Alert>}
+            {result && (
+                <Alert color="green" p="xs" withCloseButton onClose={() => setResult(null)}>
+                    <Text size="xs" fw={600}>{result.added} series added to {result.parts} parts - OMG has been told.</Text>
+                </Alert>
+            )}
+            {items.length > 0 && (
+                <Table withTableBorder verticalSpacing={2}>
+                    <Table.Tbody>
+                        {items.map((i) => {
+                            const keys = i.add.map((a) => shareKey(i.part.pk, a.series));
+                            const all = keys.every((k) => picked.has(k));
+                            return (
+                                <Table.Tr key={i.part.pk}>
+                                    <Table.Td w={30}>
+                                        <Checkbox size="xs" checked={all} indeterminate={!all && keys.some((k) => picked.has(k))}
+                                            onChange={() => toggle(keys, !all)} />
+                                    </Table.Td>
+                                    <Table.Td w="35%">
+                                        <PartLink context={context} pk={i.part.pk} name={i.part.name} />
+                                        <Text size="xs" c="dimmed">{i.type} - lists {i.listed.join(', ')}</Text>
+                                    </Table.Td>
+                                    <Table.Td>
+                                        <Stack gap={2}>
+                                            {i.add.map((a) => {
+                                                const k = shareKey(i.part.pk, a.series);
+                                                return (
+                                                    <Checkbox key={k} size="xs" checked={picked.has(k)} onChange={() => toggle([k], !picked.has(k))}
+                                                        label={<>add <b>{a.series}</b> <Text span size="xs" c="dimmed">- {a.from.join(', ')} {a.from.length === 1 ? 'lists' : 'list'} it</Text></>} />
+                                                );
+                                            })}
+                                        </Stack>
+                                    </Table.Td>
+                                </Table.Tr>
+                            );
+                        })}
+                    </Table.Tbody>
+                </Table>
+            )}
+            <IgnoredList context={context} rows={preview.ignored || []} onChange={load} />
+            {items.length > 0 && (
+                <Group style={STICKY_BAR}>
+                    <Button size="xs" onClick={() => run('apply')} loading={busy === 'apply'} disabled={!picked.size || busy !== null}>
+                        Add {picked.size} series
+                    </Button>
+                    <Tooltip label="The ticked series don't fit that part - stop offering them (brought back from the list above)">
+                        <Button size="xs" variant="light" color="gray" onClick={() => run('ignore')} loading={busy === 'ignore'} disabled={!picked.size || busy !== null}>
+                            Not a match ({picked.size})
+                        </Button>
+                    </Tooltip>
+                </Group>
+            )}
         </Stack>
     );
 }
@@ -733,18 +955,22 @@ function NotInOmg({ context, onCount }: { context: InvenTreePluginContext; onCou
     );
 }
 
-// Auto-fill and Relate by series as one tab: fill first - relating goes by the Contact Series, Cavity Map and Pin or
-// Socket the fill sets - then relate (it looks again by itself after a fill is saved)
+// Auto-fill, Share series and Relate by series as one tab: fill first - relating goes by the Contact Series, Cavity
+// Map and Pin or Socket the fill sets - then share the series a family fits, then relate (each looks again by itself
+// after a fill is saved)
 function FillAndRelate({ context }: { context: InvenTreePluginContext }) {
     const [filled, setFilled] = useState(0);
+    const [shared, setShared] = useState(0);
     const [step, setStep] = useState('fill');
     // one step at a time - each gets the whole height (both kept open, so nothing is lost switching)
     return (
         <Stack gap="xs">
             <SegmentedControl size="xs" value={step} onChange={setStep}
-                data={[{ value: 'fill', label: '1. Fill in parameters' }, { value: 'relate', label: '2. Relate by series' }]} />
+                data={[{ value: 'fill', label: '1. Fill in parameters' }, { value: 'share', label: '2. Share series' },
+                    { value: 'relate', label: '3. Relate by series' }]} />
             <div hidden={step !== 'fill'}><AutoFill context={context} onFilled={() => setFilled((n) => n + 1)} /></div>
-            <div hidden={step !== 'relate'}><RelateBySeries context={context} refreshKey={filled} /></div>
+            <div hidden={step !== 'share'}><ShareSeries context={context} refreshKey={filled} onShared={() => setShared((n) => n + 1)} /></div>
+            <div hidden={step !== 'relate'}><RelateBySeries context={context} refreshKey={filled + shared} /></div>
         </Stack>
     );
 }

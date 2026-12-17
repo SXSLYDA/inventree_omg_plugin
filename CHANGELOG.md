@@ -6,6 +6,12 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
+## 0.6.42 — 2026-12-17
+
+- **Not a match** (OMG Parts > Fill & relate > Relate by series): tick suggested parts that don't really go with a connector and press "Not a match" - they aren't offered again. The ignored ones are listed under the table ("Not a match - not offered again") with "Offer again" to bring one back; staff can also see and delete them in Django admin (Ignored suggestions).
+- **Share series** - a new step in Fill & relate (now 1. Fill in parameters, 2. Share series, 3. Relate by series): seals, blanks and accessories of one family - the same Component Type, made for the same first series - are offered the other series the rest of the family lists. Seal B lists BDK 2.8, MCP 2.8 and Seal A only BDK 2.8: "add MCP 2.8 to Seal A?". Seals and blanks share their Contact Series, accessories (boots ...) their Connector Series. Nothing is ticked to start and nothing is taken off a part; added series go after the ones already there, OMG is told, and Relate by series looks again. "Not a match" works here too.
+- Adds a table (`OmgDismissed`) - created by `invoke update` (syncdb) like the plugin's other tables; no migration. Rolling back to 0.6.41 is safe (the table is just left unused). Panel change - build without `-SkipBuild`.
+
 ## 0.6.41 — 2026-12-17
 
 - **Blanks and boots take several series too** (OMG Setup > Details): a Blank's Contact Series is a multi-select like a Seal's (its own series first, then any it also fits), and Connector Series is a multi-select on every accessory - a Boot, a Lock... (the Component Type is matched without caring about capitals). Contacts and connectors keep one. Needs OMG v223. Panel change - build without `-SkipBuild`.
