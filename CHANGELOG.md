@@ -6,6 +6,10 @@ Versions before the first tagged release (up to 0.1.32) were deployed straight f
 
 ## Unreleased
 
+## 0.6.40 — 2026-12-17
+
+- **Part tiles** (OMG Setup > Cavities / Accessories): only the part number is a link now, with a small arrow beside it to open the part - clicking anywhere else on a tile picks or unpicks it instead of leaving the page. A contact's badge says which it is: Contact - pin / Contact - socket. Panel change - build without `-SkipBuild`.
+
 ## 0.6.39 — 2026-12-17
 
 - **A seal can go with several series** (OMG Setup): a Seal's Contact Series is a multi-select - the series it's made for first, then any it also fits (BDK 2.8, MCP 2.8). The Cavities tab counts it for every series it lists, Relate by series offers it to their connectors, and where a series' own seal fits as well OMG picks the own one. Contacts and blanks keep one. Needs OMG v222. Panel change - build without `-SkipBuild`.

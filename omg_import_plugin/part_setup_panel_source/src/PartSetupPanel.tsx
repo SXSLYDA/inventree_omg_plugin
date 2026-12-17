@@ -6,7 +6,7 @@ import {
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import {
-    IconAlertTriangle, IconBox, IconCheck, IconCloudOff, IconInfoCircle, IconPlug, IconPlus, IconRefresh, IconTrash,
+    IconAlertTriangle, IconArrowUpRight, IconBox, IconCheck, IconCloudOff, IconInfoCircle, IconPlug, IconPlus, IconRefresh, IconTrash,
 } from '@tabler/icons-react';
 
 import { checkPluginVersion, type InvenTreePluginContext } from '@inventreedb/ui';
@@ -112,16 +112,26 @@ function SaveBar({ count, saving, disabled, onSave, onDiscard, label = 'Save' }:
 
 interface TablePart { pk: number; name: string; ipn?: string; description?: string; thumbnail?: string; }
 
-// A part number that opens the part inside InvenTree (its router - no page reload); ctrl-click: a new tab
+// A part number that opens the part inside InvenTree (its router - no page reload); ctrl-click: a new tab. Only the
+// words are the link (inline, not the row's width), with a small arrow to open it - so clicking a tile beside them
+// picks it instead of leaving the page
 function PartLink({ context, part, query = '' }: { context: InvenTreePluginContext; part: TablePart; query?: string }) {
     const path = `/part/${part.pk}/${query}`;
+    const open = (e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        context.navigate(path);
+    };
     return (
-        <Anchor size="sm" fw={600} href={`/web${path}`} onClick={(e: React.MouseEvent) => {
-            e.stopPropagation();
-            if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
-            e.preventDefault();
-            context.navigate(path);
-        }}>{part.name}</Anchor>
+        <Group gap={4} wrap="nowrap" style={{ alignSelf: 'flex-start', maxWidth: '100%' }}>
+            <Anchor size="sm" fw={600} href={`/web${path}`} onClick={open} truncate
+                style={{ display: 'inline-block', maxWidth: '100%' }}>{part.name}</Anchor>
+            <Tooltip label="Open the part">
+                <ActionIcon component="a" href={`/web${path}`} onClick={open} size="xs" variant="subtle"
+                    aria-label={`Open ${part.name}`}><IconArrowUpRight size={14} /></ActionIcon>
+            </Tooltip>
+        </Group>
     );
 }
 
@@ -1486,7 +1496,7 @@ function CavitiesTab({ context, partId, onSaved, onDirty }: {
                                 extra={(p) => (
                                     <Group gap={4} mt={2}>
                                         <Badge size="xs" variant="light" color={p.component_type === 'Contact' ? 'blue' : p.component_type === 'Seal' ? 'cyan' : 'gray'}>
-                                            {p.component_type}</Badge>
+                                            {p.component_type === 'Contact' && contactKind(p) ? `Contact - ${contactKind(p)}` : p.component_type}</Badge>
                                         {p['contact.min_gauge'] && <Text size="xs">{gaugeRange(p['contact.min_gauge'], p['contact.max_gauge'], state.awg_to_mm2 || {})}</Text>}
                                         {p['seal.min_od'] && <Text size="xs">OD {p['seal.min_od']}-{p['seal.max_od']} mm</Text>}
                                         {related.has(p.pk) && (
