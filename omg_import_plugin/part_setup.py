@@ -72,28 +72,35 @@ def omg_part_config(plugin, force=False):
     return data, None
 
 
-def omg_call(method, path, payload=None, params=None, timeout=20):
+def omg_call(method, path, payload=None, params=None, timeout=20, with_status=False):
     """
     (data, error) - one request to OMG's API with this plugin's URL/token
     (e.g. omg_call("post", "/api/parts/rules/", {...})). error is a plain
-    message, never an exception.
+    message, never an exception. with_status: (data, error, status) - the HTTP
+    status, None when OMG couldn't be reached (or isn't set up).
     """
+    data, error, code = _omg_request(method, path, payload, params, timeout)
+    return (data, error, code) if with_status else (data, error)
+
+
+def _omg_request(method, path, payload, params, timeout):
     plugin = _plugin()
     base_url = plugin.get_setting("OMG_HARNESS_API_URL") if plugin else None
     token = plugin.get_setting("OMG_HARNESS_API_TOKEN") if plugin else None
     if not base_url or not token:
-        return None, "Set the OMG Harness API URL and token in this plugin's settings first."
+        return None, "Set the OMG Harness API URL and token in this plugin's settings first.", None
     try:
         resp = requests.request(method, f"{base_url.rstrip('/')}{path}", json=payload, params=params or {},
                                 headers={"Authorization": f"Token {token}"}, timeout=timeout)
         data = resp.json() if resp.content else {}
     except (requests.RequestException, ValueError) as exc:
-        return None, f"Couldn't reach OMG ({exc}) - update OMG, or check the URL/token."
+        return None, f"Couldn't reach OMG ({exc}) - update OMG, or check the URL/token.", None
     if resp.status_code == 404:
-        return None, "OMG doesn't have this yet - update OMG to the version with accessories."
+        return None, "OMG doesn't have this yet - update OMG (this plugin needs OMG v226 or later).", 404
     if resp.status_code >= 400:
-        return None, (data.get("detail") if isinstance(data, dict) else None) or f"OMG returned {resp.status_code}."
-    return data, None
+        return (None, (data.get("detail") if isinstance(data, dict) else None) or f"OMG returned {resp.status_code}.",
+                resp.status_code)
+    return data, None, resp.status_code
 
 
 def omg_rules(**asks):
@@ -144,6 +151,18 @@ def free_template(template):
 
 # parameters holding pins (and the Cavity Map's cavities): kept tidy, pins upper case, by OMG's tidy rule
 PIN_ROLES = ("resistor.pins", "diode.pins", "splice.bussed_pins", "connector.cavity_map")
+# what an accessory fits and a housing's rear / features: written OMG's way, and one that doesn't read is refused
+FIT_ROLES = ("accessory.fits", "connector.rear", "connector.features")
+
+
+def tidy_fit(role, value):
+    """(OMG's spelling of a Fits / Rear / Features value, [problems]) - as given and no problems if OMG can't be
+    reached (it's checked again when OMG reads the part)."""
+    answers, error = omg_rules(tidy={"role": role, "value": value})
+    tidy = (answers or {}).get("tidy") or {}
+    if error:
+        return value, []
+    return (tidy.get("value") or value), list(tidy.get("problems") or [])
 
 
 def tidy_pins(role, value):
@@ -263,6 +282,7 @@ def part_setup_state(part, config):
         "colour_roles": config.get("colour_roles", []),
         "awg_roles": config.get("awg_roles", []),
         "accessory_types": config.get("accessory_types", []),
+        "on_rear_types": config.get("on_rear_types", []),
         "assembly": bool(part.assembly),
         "design": omg_design(part, config),
     }
@@ -330,6 +350,11 @@ def save_part_setup(part, config, component_type, values):
     for role in PIN_ROLES:              # pins upper case and the lists tidy - OMG's own rule (tidy.py)
         if str(cleaned.get(role) or "").strip():
             cleaned[role] = tidy_pins(role, cleaned[role])
+    for role in FIT_ROLES:
+        if str(cleaned.get(role) or "").strip():
+            cleaned[role], problems = tidy_fit(role, cleaned[role])
+            if problems:
+                errors[role] = "; ".join(problems)
     if "connector.key" in cleaned:      # kept as the key itself, upper case - "Coded 1" saved as "1"
         from .mouser_parameters import clean_key
         cleaned["connector.key"] = clean_key(cleaned["connector.key"])

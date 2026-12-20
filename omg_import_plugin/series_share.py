@@ -1,15 +1,15 @@
 """
 Share series - the OMG Parts dashboard item's "Share series" step (Fill & relate).
 
-A seal, blank or accessory (a boot, a lock ...) can list several series - the one it's made for first, then any
+A seal or blank can list several Contact Series - the one it's made for first, then any
 others it also fits ("BDK 2.8, MCP 2.8"). Parts made for the same series usually fit the same others - one family in
 different sizes - so when seal B (BDK 2.8, MCP 2.8) says it also fits MCP 2.8 and seal A (BDK 2.8) doesn't, this
 offers adding MCP 2.8 to seal A. Nothing is ticked to start: a person ticks what's true, and "Not a match" stops one
 being offered again (dismissed.py).
 
-Groups: the same Component Type and the same first series (compared OMG's way - one norm_series call). Seals and
-blanks share their Contact Series; an accessory type its Connector Series. Contacts and connectors keep one series
-and are left out.
+Groups: the same Component Type and the same first series (compared OMG's way - one norm_series call). Contacts and
+connectors keep one series and are left out; an accessory (boot, lock ...) says what it fits in its Fits rows - one
+row per series and size, edited on its OMG Setup panel - so it isn't shared here.
 
   plan(parts, keys, ignored) -> [{part, type, listed, add: [{series, from: [names]}]}]     pure
   preview(config) -> {'items', 'ignored', 'checked', 'error'}
@@ -52,8 +52,8 @@ def plan(parts, keys, ignored=frozenset()):
 
 
 def _parts(config):
-    """[{pk, name, description, type, role, template, listed}] - every active seal, blank and accessory with a
-    series set (Contact Series / Connector Series), as written."""
+    """[{pk, name, description, type, role, template, listed}] - every active seal and blank with a Contact Series
+    set, as written."""
     from common.models import Parameter
     from part.models import Part
 
@@ -63,13 +63,12 @@ def _parts(config):
     type_name = _role_template(config, 'part.component_type')
     if not type_name:
         return []
-    accessory = {t.strip().lower() for t in config.get('accessory_types') or []}
     types = dict(Parameter.objects.filter(template__name__iexact=type_name, model_type=ct)
                  .values_list('model_id', 'data'))
     by_role = {}
     for pk, ctype in types.items():
         t = str(ctype or '').strip().lower()
-        role = 'part.contact_series' if t in CONTACT_SERIES_TYPES else 'connector.series' if t in accessory else None
+        role = 'part.contact_series' if t in CONTACT_SERIES_TYPES else None
         if role:
             by_role.setdefault(role, []).append(pk)
     out = []
@@ -88,7 +87,7 @@ def _parts(config):
 
 def preview(config):
     """What could be shared (see the module's notes) - writes nothing."""
-    from .dismissed import ignored, listing
+    from .dismissed import OmgUnreachable, ignored, listing
     from .part_setup import omg_rules
     parts = _parts(config)
     written = sorted({s for p in parts for s in p['listed']})
@@ -98,7 +97,11 @@ def preview(config):
         if error:
             return {'error': error, 'items': [], 'ignored': [], 'checked': 0}
         keys = answers.get('norm_series') or {}
-    return {'error': None, 'items': plan(parts, keys, ignored('series')), 'ignored': listing('series'),
+    try:
+        skip, shown = ignored('series'), listing('series')
+    except OmgUnreachable as exc:          # can't check what was said no to - offer nothing
+        return {'error': str(exc), 'items': [], 'ignored': [], 'checked': 0}
+    return {'error': None, 'items': plan(parts, keys, skip), 'ignored': shown,
             'checked': len(parts)}
 
 

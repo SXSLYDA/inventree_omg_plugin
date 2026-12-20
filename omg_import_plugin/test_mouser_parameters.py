@@ -6,7 +6,7 @@ InvenTree needed. From the plugin repo root:
 """
 import unittest
 
-from .mouser_parameters import clean_key, guess_component_type, harness_listing, omg_parameters, omg_values
+from .mouser_parameters import FEATURE, as_fits, clean_key, guess_component_type, harness_listing, omg_parameters, omg_values
 
 CONFIG = {
     'roles': {r: {'template': t} for r, t in {
@@ -187,7 +187,7 @@ class DiodeTests(unittest.TestCase):
 
 
 class KeyTests(unittest.TestCase):
-    """Key / Variant from a part number - OMG's connector_keys.from_part_number, the same rules."""
+    """Key / a lock's feature from a part number - OMG's connector_keys.from_part_number, the same rules."""
 
     def test_keys(self):
         from .mouser_parameters import key_from_part_number as k
@@ -197,7 +197,7 @@ class KeyTests(unittest.TestCase):
         self.assertEqual(k('HDP26-24-23SN'), {})              # N is a seal size, not a key
         self.assertEqual(k('DT06-2S'), {})
         self.assertEqual(k('W2PB'), {'connector.key': 'B'})
-        self.assertEqual(k('W2SD-P012'), {'connector.key': 'D', 'connector.variant': 'Enhanced seal'})
+        self.assertEqual(k('W2SD-P012'), {'connector.key': 'D', FEATURE: 'Enhanced seal'})   # for its Fits row
         self.assertEqual(k('W3S-1939'), {'connector.key': 'J1939'})
         self.assertEqual(k('W2S'), {})
 
@@ -218,3 +218,24 @@ class CleanKeyTests(unittest.TestCase):
         self.assertEqual(clean_key('J 1939'), 'J1939')
         for none in ('', 'None', 'No key', 'n/a', '-', 'Uncoded', 'Not keyed'):
             self.assertEqual(clean_key(none), '', none)
+
+
+class FitsRowTests(unittest.TestCase):
+    """An accessory's series / side / ways / key / feature become its Fits row (OMG's accessory_rules.fits_from_old)."""
+
+    def test_as_fits(self):
+        allowed = {'accessory.fits', 'accessory.exit_angle'}
+        got = as_fits({'connector.series': 'DT', 'connector.side': 'Plug', 'accessory.ways': '2',
+                       'connector.key': 'B', FEATURE: 'Enhanced seal', 'accessory.exit_angle': '90'}, allowed)
+        self.assertEqual(got, {'accessory.fits': 'DT / 2 / Plug / / key B, Enhanced seal', 'accessory.exit_angle': '90'})
+        self.assertEqual(as_fits({'connector.series': 'DT', 'connector.side': 'Both'}, allowed)['accessory.fits'], 'DT')
+        plug_in = {'connector.series', 'connector.side', 'accessory.ways'}         # a splice plug keeps its own
+        self.assertEqual(as_fits({'connector.series': 'DT', 'connector.side': 'Plug', FEATURE: 'x'}, plug_in),
+                         {'connector.series': 'DT', 'connector.side': 'Plug'})
+
+    def test_mouser_boot(self):
+        config = {'profiles': {'Boot': {'required': ['accessory.fits'], 'optional': []}},
+                  'roles': {'accessory.fits': {'template': 'Fits'}, 'part.component_type': {'template': 'Component Type'}}}
+        data = {'mpn': 'DT2S-BT', 'description': 'Boot, DT, 2 way, plug', 'contact_count': 2,
+                'attributes': {'Series': 'DT'}}
+        self.assertIn(('Fits', 'DT / 2 / Plug'), omg_parameters(data, config, component_type='Boot'))

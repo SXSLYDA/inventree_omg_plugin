@@ -243,11 +243,13 @@ def omg_values(data, component_type):
     elif component_type in ('Splice Plug', 'Loop Plug', 'Diode', 'Resistor'):   # loop / diode / resistor plugs fit like a splice plug
         values['connector.series'] = _series(data)
         values['connector.side'] = _mating_side(data)
-    elif component_type:      # an accessory kind (Lock, Boot, Cap...)
+    elif component_type:      # an accessory kind (Lock, Boot, Cap...) - made its Fits row by as_fits
         values['connector.series'] = _series(data)
         values['connector.side'] = _side(data)
+        if data.get('contact_count'):
+            values['accessory.ways'] = str(data['contact_count'])
     if component_type and component_type not in ('Wire', 'Multicore', 'Contact', 'Terminal', 'Ferrule', 'Seal', 'Blank'):
-        values.update(key_from_part_number(data.get('mpn')))     # Key / Variant (kept only where the type has them)
+        values.update(key_from_part_number(data.get('mpn')))     # Key / a lock's feature (as_fits, or dropped)
     return {role: value for role, value in values.items() if str(value or '').strip()}
 
 
@@ -260,8 +262,8 @@ _KEYED_HOUSING = [
     re.compile(r'^DRB\d{2}-\d+[PS]([A-D])', re.I),
 ]
 _WEDGELOCK = re.compile(r'^WM?-?(\d{1,2})([PS])([A-D])?(?=$|-)', re.I)
-_LOCK_VARIANTS = [(re.compile(r'-P012\b', re.I), 'Enhanced seal'), (re.compile(r'-SDT-12V\b', re.I), 'LED 12V'),
-                  (re.compile(r'-SDT-24V\b', re.I), 'LED 24V')]
+_LOCK_FEATURES = [(re.compile(r'-P012\b', re.I), 'Enhanced seal'), (re.compile(r'-SDT-\d+V\b', re.I), 'LED')]
+FEATURE = '_feature'        # a lock's housing feature (W2S-P012: Enhanced seal) - only ever goes in its Fits row
 
 
 # a key as it's kept everywhere (OMG's connector_keys.clean - the same rule): only the key itself, upper case -
@@ -278,7 +280,7 @@ def clean_key(value):
 
 
 def key_from_part_number(name):
-    """{'connector.key', 'connector.variant'} that a Deutsch housing's or wedgelock's part number says (only those)."""
+    """{'connector.key', FEATURE} that a Deutsch housing's or wedgelock's part number says (only those)."""
     text = str(name or '').strip()
     out = {}
     for regex in _KEYED_HOUSING:
@@ -292,9 +294,9 @@ def key_from_part_number(name):
             out['connector.key'] = m.group(3).upper()
         elif re.search(r'-1939\b', text):
             out['connector.key'] = 'J1939'
-        for regex, variant in _LOCK_VARIANTS:
+        for regex, feature in _LOCK_FEATURES:
             if regex.search(text):
-                out['connector.variant'] = variant
+                out[FEATURE] = feature
     return out
 
 
@@ -348,9 +350,10 @@ def omg_parameters(data, config, component_type=None, lists=None, unmapped=None)
             key = re.sub(r'[\s_/\-]+', '', str(word)).upper()
             if key:
                 colours[key] = name
-    out = []
-    for role, value in omg_values(data, ctype).items():
-        if role not in allowed:
+    values = omg_values(data, ctype)
+    chosen = {}
+    for role, value in values.items():
+        if role not in allowed and not (role in FIT_PARTS and 'accessory.fits' in allowed):
             continue
         if role in (config.get('colour_roles') or []):
             value = colours.get(re.sub(r'[\s_/\-]+', '', value).upper(), value)
@@ -366,10 +369,45 @@ def omg_parameters(data, config, component_type=None, lists=None, unmapped=None)
                     unmapped.append({'role': role, 'external': value, 'example': data.get('mpn') or ''})
                 continue
             value = snapped
+        chosen[role] = value
+    if FEATURE in values:
+        chosen[FEATURE] = values[FEATURE]
+    out = []
+    for role, value in as_fits(chosen, allowed).items():
         template = ((config.get('roles') or {}).get(role) or {}).get('template')
-        if template:
+        if template and role in allowed:
             out.append((template, value))
     return out
+
+
+# what an accessory's Fits row is made of (a plug-in part keeps them as its own values)
+FIT_PARTS = ('connector.series', 'connector.side', 'accessory.ways', 'connector.key')
+
+
+def fit_row(series, ways='', side='', needs=()):
+    """One Fits row written OMG's way (accessory_rules.format_fit_row): 'DT / 2 / Plug / / key B'."""
+    side = '' if str(side or '').strip().lower() in ('', 'both') else str(side).strip()
+    cols = [str(series or '').strip(), str(ways or '').strip(), side, '', ', '.join(n for n in needs if n)]
+    while len(cols) > 1 and not cols[-1]:
+        cols.pop()
+    return ' / '.join(cols).replace(' /  / ', ' / / ').replace('/  /', '/ /')
+
+
+def as_fits(values, allowed):
+    """values with an accessory's series / side / ways / key / feature made its Fits row - when its type takes
+    Fits (allowed: its profile's roles), else as they were less the feature."""
+    values = dict(values)
+    feature = values.pop(FEATURE, '')
+    if 'accessory.fits' not in allowed or values.get('accessory.fits') or not values.get('connector.series'):
+        return values
+    key = values.get('connector.key', '')
+    needs = ([f"key {key}"] if key else []) + ([feature] if feature else [])
+    values['accessory.fits'] = fit_row(values['connector.series'], values.get('accessory.ways', ''),
+                                       values.get('connector.side', ''), needs)
+    for role in FIT_PARTS:
+        if role not in allowed:
+            values.pop(role, None)
+    return values
 
 
 def report_unmapped(words):

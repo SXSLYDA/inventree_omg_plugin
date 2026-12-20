@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     ActionIcon, Alert, Anchor, Autocomplete, Badge, Box, Button, Card, Checkbox, Collapse, Divider, Group, Image, Loader,
-    Modal, MultiSelect, NumberInput, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, Text, TextInput,
-    ThemeIcon, Title, Tooltip, UnstyledButton,
+    Modal, MultiSelect, NumberInput, Paper, Popover, SegmentedControl, Select, SimpleGrid, Stack, Table, Tabs, TagsInput, Text,
+    TextInput, ThemeIcon, Title, Tooltip, UnstyledButton,
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import {
@@ -470,6 +470,7 @@ interface SetupState {
     colour_roles: string[];
     awg_roles: string[];
     accessory_types: string[];
+    on_rear_types?: string[];    // boot, backshell - their Fits rows' Rear counts (OMG's Part Types "On the rear")
     assembly?: boolean;          // built in InvenTree (a splice / resistor plug): an accessory type or InvenTree Only
     design?: { page: string; roles: string[] } | null;   // a plug designed in OMG: these fields come from its design
 }
@@ -604,6 +605,102 @@ function ResistorsCard({ values, setValues, disabled, onProblems, inJunction = f
             </Stack>
             <Text size="xs" c="dimmed" mt={6}>Saved as Resistor Pins: {saved.pins || (inJunction ? '(none)' : '(none - a resistor on its own)')}
                 {saved.value ? ` · Resistance ${saved.value} Ω` : ''}</Text>
+        </Card>
+    );
+}
+
+// ===== An accessory's Fits rows (OMG's components/accessory_rules.py) =====
+// One rule per row - series / size / side / rear / needs - saved as "DT / 2-4 / Plug / Heat-shrink; DTM / 6". It fits
+// a connector when any row does. Rear only counts for a boot or backshell: blank = Standard or End cap, so a moulded
+// boot never lands on a heat-shrink rear. Needs: "key B", "contact 16" or a housing feature (Enhanced seal ...).
+const FITS = 'accessory.fits';
+const REAR = 'connector.rear';
+const FEATURES_ROLE = 'connector.features';
+const REARS = ['Standard', 'End cap', 'Heat-shrink', 'DIN backshell', 'Threaded'];
+const FEATURES = ['Enhanced seal', 'Reduced dia. seals', 'Fluorosilicone seal', 'Sealed flange', 'LED', 'Transparent'];
+const ANY_REAR = 'Any';
+interface FitRow { id: number; series: string[]; size: string; side: string; rears: string[]; needs: string[] }
+let fitId = 0;
+const fitRow = (r: Partial<FitRow> = {}): FitRow => ({ id: ++fitId, series: [], size: '', side: '', rears: [], needs: [], ...r });
+const fitList = (v: string) => (v || '').split(',').map((x) => x.trim()).filter(Boolean);
+const readFits = (text: string): FitRow[] => (text || '').split(/[;\n]+/).map((t) => t.trim()).filter(Boolean).map((t) => {
+    const [series = '', size = '', side = '', rear = '', ...needs] = t.split('/').map((c) => c.trim());
+    const rears = /^(any|either|all|\*)$/i.test(rear) ? [ANY_REAR] : fitList(rear);
+    return fitRow({ series: fitList(series), size: /^(any|either)$/i.test(size) ? '' : size,
+        side: /^p/i.test(side) ? 'Plug' : /^r/i.test(side) ? 'Receptacle' : '', rears, needs: fitList(needs.join(',')) });
+});
+const writeFits = (rows: FitRow[]) => rows.filter((r) => r.series.length).map((r) => {
+    const cols = [r.series.join(', '), r.size.trim(), r.side, r.rears.includes(ANY_REAR) ? 'any' : r.rears.join(', '), r.needs.join(', ')];
+    while (cols.length > 1 && !cols[cols.length - 1]) cols.pop();
+    return cols.join(' / ').replace(/\/ {2}\//g, '/ /').replace(/\/ {2}\//g, '/ /');
+}).join('; ');
+
+function FitsCard({ value, onChange, series, onRear, disabled, error, required }: {
+    value: string; onChange: (text: string) => void; series: string[]; onRear: boolean; disabled: boolean;
+    error?: string; required: boolean;
+}) {
+    const [rows, setRows] = useState<FitRow[]>(() => readFits(value));
+    const [seen, setSeen] = useState(value);
+    if (value !== seen) {                         // changed outside (loaded, saved, reset): read it again
+        setSeen(value);
+        const mine = writeFits(rows);
+        if (mine !== value) setRows(readFits(value));
+    }
+    const update = (next: FitRow[]) => {
+        setRows(next);
+        const text = writeFits(next);
+        setSeen(text);
+        onChange(text);
+    };
+    const change = (id: number, patch: Partial<FitRow>) => update(rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+    const shown = rows.length ? rows : [];
+    const needsData = [...FEATURES, 'key A', 'key B', 'key C', 'key D', 'contact 16', 'contact 20', 'contact 12', 'contact 8'];
+    return (
+        <Card withBorder radius="md" padding="sm">
+            <Group justify="space-between" mb={4}>
+                <Group gap={6}>
+                    <Text size="sm" fw={500}>Fits{required && <Text span c="red"> *</Text>}</Text>
+                    <Help text={'One rule per row - it fits a connector when any row does. Series: one or several. Size: ways (2, 2-4, 2, 3) '
+                        + 'or shell 18 - blank fits any. Side: the connector\'s - blank fits either. '
+                        + (onRear ? 'Rear: the housing\'s back - blank = Standard or End cap (a moulded boot); Heat-shrink for a shrink boot '
+                            + 'adapter housing (EV1 style boots); Any for every rear. ' : '')
+                        + 'Needs: a key (key B - a keyed lock), a contact size (contact 16) or housing features (Enhanced seal).'} />
+                </Group>
+                <Button size="compact-xs" variant="light" leftSection={<IconPlus size={14} />} disabled={disabled}
+                    onClick={() => update([...rows, fitRow({ series: rows.length ? [...rows[rows.length - 1].series] : [] })])}>Row</Button>
+            </Group>
+            {!shown.length && <Text size="sm" c={required ? 'red' : 'dimmed'}>No rows yet - it fits nothing until it has one.</Text>}
+            {shown.length > 0 && (
+                <Table withRowBorders={false} verticalSpacing={4} horizontalSpacing={6}>
+                    <Table.Thead><Table.Tr>
+                        <Table.Th>Series</Table.Th><Table.Th w={110}>Size</Table.Th><Table.Th w={130}>Side</Table.Th>
+                        {onRear && <Table.Th w={190}>Rear</Table.Th>}<Table.Th>Needs</Table.Th><Table.Th w={30} />
+                    </Table.Tr></Table.Thead>
+                    <Table.Tbody>
+                        {shown.map((r) => (
+                            <Table.Tr key={r.id}>
+                                <Table.Td><TagsInput size="xs" data={series} value={r.series} disabled={disabled} placeholder={r.series.length ? undefined : "DT"}
+                                    aria-label="Series" onChange={(v) => change(r.id, { series: v })} /></Table.Td>
+                                <Table.Td><TextInput size="xs" value={r.size} disabled={disabled} placeholder="any"
+                                    aria-label="Size" onChange={(e) => change(r.id, { size: e.currentTarget.value })} /></Table.Td>
+                                <Table.Td><Select size="xs" data={[{ value: '', label: 'Either' }, 'Plug', 'Receptacle']} value={r.side}
+                                    disabled={disabled} aria-label="Side" allowDeselect={false}
+                                    onChange={(v) => change(r.id, { side: v || '' })} /></Table.Td>
+                                {onRear && <Table.Td><MultiSelect size="xs" data={[ANY_REAR, ...REARS]} value={r.rears} disabled={disabled}
+                                    placeholder={r.rears.length ? undefined : "Standard / End cap"} aria-label="Rear"
+                                    onChange={(v) => change(r.id, { rears: v.includes(ANY_REAR) && !r.rears.includes(ANY_REAR) ? [ANY_REAR]
+                                        : v.filter((x) => x !== ANY_REAR || v.length === 1) })} /></Table.Td>}
+                                <Table.Td><TagsInput size="xs" data={needsData} value={r.needs} disabled={disabled} placeholder={r.needs.length ? undefined : "nothing extra"}
+                                    aria-label="Needs" onChange={(v) => change(r.id, { needs: v })} /></Table.Td>
+                                <Table.Td><ActionIcon size="sm" variant="subtle" color="red" disabled={disabled} aria-label="Remove the row"
+                                    onClick={() => update(rows.filter((x) => x.id !== r.id))}><IconTrash size={14} /></ActionIcon></Table.Td>
+                            </Table.Tr>
+                        ))}
+                    </Table.Tbody>
+                </Table>
+            )}
+            {error && <Text size="xs" c="red" mt={4}>{error}</Text>}
+            {value && <Text size="xs" c="dimmed" mt={4}>Saved as: {value}</Text>}
         </Card>
     );
 }
@@ -881,14 +978,14 @@ function JunctionCard({ values, setValues, disabled, onProblems, series, newSeri
     );
 }
 
-// Does a field take several values from its list here? Connector Series on an accessory - a boot, a lock ("DT, DTM";
-// a connector has one); Contact Series on a seal or a blank ("BDK 2.8, MCP 2.8" - the one it's made for first; a
-// contact has one); any other list field OMG lets take several (Exit Direction)
+// Does a field take several values from its list here? Contact Series on a seal or a blank ("BDK 2.8, MCP 2.8" - the
+// one it's made for first; a contact has one); Connector Series never (a connector or a splice plug has one - an
+// accessory says what it fits in its Fits rows); any other list field OMG lets take several (Exit Direction)
 const SEVERAL_CONTACT_SERIES = ['seal', 'blank'];
-function severalValues(role: string, perItem: boolean | undefined, componentType: string, accessoryTypes: string[] = []) {
+function severalValues(role: string, perItem: boolean | undefined, componentType: string) {
     if (!perItem) return false;
     const type = (componentType || '').trim().toLowerCase();
-    if (role === 'connector.series') return accessoryTypes.some((t) => t.trim().toLowerCase() === type);
+    if (role === 'connector.series') return false;
     if (role === 'part.contact_series') return SEVERAL_CONTACT_SERIES.includes(type);
     return true;
 }
@@ -910,7 +1007,7 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
         setValues((old) => {
             const now = (old[target.role] || '').split(/[,;]/).map((v) => v.trim()).filter(Boolean);
             if (target.then) return old;
-            const several = severalValues(target.role, field?.per_item, componentType, state?.accessory_types);
+            const several = severalValues(target.role, field?.per_item, componentType);
             return { ...old, [target.role]: several ? [...new Set([...now, answer.value])].join(', ') : answer.value };
         });
         target.then?.(answer.value);
@@ -954,6 +1051,15 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
             error: errors[role] || (!field.exists ? `No '${field.template}' template in InvenTree yet` : undefined),
             disabled: !state.can_edit || !field.exists || locked.includes(role),
         };
+        if (role === REAR) {
+            const data = value && !REARS.includes(value) ? [value, ...REARS] : REARS;
+            return <Select key={role} {...common} data={withNone(data)} value={value || null} onChange={set} clearable />;
+        }
+        if (role === FEATURES_ROLE) {
+            const picked = value.split(',').map((v) => v.trim()).filter(Boolean);
+            return <TagsInput key={role} {...common} data={FEATURES} value={picked} clearable
+                onChange={(v) => set(v.join(', '))} placeholder="Pick or type" />;
+        }
         if (state.colour_roles.includes(role)) {
             const data = value && !state.colours.includes(value) ? [value, ...state.colours] : state.colours;
             return <Select key={role} {...common} data={withNone(data)} value={value || null} onChange={set} searchable clearable />;
@@ -964,7 +1070,7 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
         // Several values from OMG's list, as many as fit: Exit Direction ("Up, Down") on any part - a boot, a
         // backshell or a connector with its own; Connector Series on an accessory ("DT, DTM" - a connector has one)
         const listValues = field.choices.length ? field.choices : (field.suggestions || []);
-        const several = severalValues(role, field.per_item, componentType, state.accessory_types);
+        const several = severalValues(role, field.per_item, componentType);
         if (several && listValues.length) {
             const picked = value.split(/[,;]/).map((v) => v.trim()).filter(Boolean);
             const data = [...new Set([...picked.filter((v) => !listValues.includes(v)), ...listValues])];
@@ -984,7 +1090,11 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
         return <TextInput key={role} {...common} value={value} onChange={(e) => set(e.currentTarget.value)} />;
     };
 
-    const ownCard = (r: string) => (resistors && (r === RES_PINS || r === RES_VALUE)) || (junction && (r === J_PORTS || r === J_LINKS || r === J_DIODES));
+    const fits = [...profile.required, ...profile.optional].includes(FITS);
+    const ownCard = (r: string) => (resistors && (r === RES_PINS || r === RES_VALUE)) || (junction && (r === J_PORTS || r === J_LINKS || r === J_DIODES))
+        || r === FITS;
+    const seriesList = (state.fields['connector.series']?.choices.length ? state.fields['connector.series'].choices
+        : state.fields['connector.series']?.suggestions) || [];
     const required = profile.required.filter((r) => !(connector && ON_TABS.includes(r)) && !ownCard(r));
     const optional = profile.optional.filter((r) => !(connector && (ON_TABS.includes(r) || r === BACKSHELL || r in BACKSHELL_EXITS))
         && !ownCard(r));
@@ -1002,6 +1112,12 @@ function DetailsTab({ state, componentType, values, setValues, errors, ownOn, se
                     <SectionTitle>What OMG needs</SectionTitle>
                     <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md" verticalSpacing="sm">{required.map((r) => fieldInput(r))}</SimpleGrid>
                 </Stack>
+            )}
+            {fits && (
+                <FitsCard value={values[FITS] || ''} series={seriesList} required={profile.required.includes(FITS)}
+                    onRear={(state.on_rear_types || []).some((t) => t.toLowerCase() === componentType.toLowerCase())}
+                    onChange={(text) => setValues((old) => ({ ...old, [FITS]: text }))} error={errors[FITS]}
+                    disabled={!state.can_edit || !state.fields[FITS]?.exists || locked.includes(FITS)} />
             )}
             {connector && (
                 <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
@@ -1558,7 +1674,7 @@ interface AccessoryState {
     spec?: { series: string; side: string; ways: string; required: string; preferred: string };
     kinds?: KindRow[];
     problems?: string[];
-    fits?: { series: string; side: string; ways: string } | null;
+    fits?: { fits: string; series: string; side: string; ways: string; plugs_in?: boolean } | null;
     connectors?: { pk: number; name: string; description: string; connector: string; required: boolean; preferred: boolean; thumbnail?: string }[];
 }
 
@@ -1626,18 +1742,23 @@ function AccessoriesTab({ context, partId, onSaved, onDirty, goTab }: {
             (OMG &gt; Component Settings &gt; Part parameters can).</Alert>
     );
 
-    // A lock, boot, cap...: which connectors it fits (read only - it follows its Connector Series, Side and Ways)
+    // A lock, boot, cap...: which connectors it fits (read only - it follows its Fits rows; a splice plug its own
+    // Connector Series, Side and Ways)
     if (state.mode === 'accessory') {
         const list = state.connectors || [];
+        const plugIn = !!state.fits?.plugs_in;
         return (
             <Stack gap="md">
                 {templatesAlert}
-                <Text size="sm">Fits connectors with Connector Series <b>{state.fits?.series || '?'}</b>, Side
-                    <b> {state.fits?.side || 'Both'}</b> and {state.fits?.ways ? <b>{state.fits.ways} ways</b> : 'any number of ways'}
-                    {' '}- <Anchor size="sm" component="button" onClick={() => goTab('details')}>change on Details</Anchor>.</Text>
+                {plugIn
+                    ? <Text size="sm">Plugs into connectors of Connector Series <b>{state.fits?.series || '?'}</b>, the other side to its
+                        own <b>{state.fits?.side || '?'}</b>, {state.fits?.ways ? <b>{state.fits.ways} ways</b> : 'any number of ways'}
+                        {' '}- <Anchor size="sm" component="button" onClick={() => goTab('details')}>change on Details</Anchor>.</Text>
+                    : <Text size="sm">Fits: <b>{state.fits?.fits || 'no Fits rows yet'}</b>
+                        {' '}- <Anchor size="sm" component="button" onClick={() => goTab('details')}>change on Details</Anchor>.</Text>}
                 {list.length === 0
-                    ? <Alert color="yellow">No connector in InvenTree matches yet - check its Connector Series, Side and Ways, and
-                        the connectors' own Connector Series / Side / Contact Count.</Alert>
+                    ? <Alert color="yellow">No connector in InvenTree matches yet - check its {plugIn ? 'Connector Series, Side and Ways'
+                        : 'Fits rows'}, and the connectors' own Connector Series / Side / Contact Count / Rear.</Alert>
                     : <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="xs">
                         {list.map((c) => (
                             <Card key={c.pk} withBorder padding="xs" radius="md">

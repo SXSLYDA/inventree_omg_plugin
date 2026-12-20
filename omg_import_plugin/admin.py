@@ -16,6 +16,7 @@ from .models import (
     HarnessImportJob,
     ImportBatch,
     OmgDismissed,
+    OmgOutbox,
     OmgSyncPending,
     OmgUserCredential,
     UnresolvedImportItem,
@@ -73,7 +74,23 @@ class OmgSyncPendingAdmin(admin.ModelAdmin):
 
 @admin.register(OmgDismissed)
 class OmgDismissedAdmin(admin.ModelAdmin):
-    """Suggestions people said don't fit (Relate by series / Share series) - delete one to have it offered again."""
+    """Not a match from before 0.6.43 - moved to Waiting for OMG and sent on (dismissed.flush)."""
     list_display = ["kind", "part", "other", "value", "created_by", "created_at"]
     list_filter = ["kind"]
     search_fields = ["part__name", "other__name", "value"]
+
+
+@admin.register(OmgOutbox)
+class OmgOutboxAdmin(admin.ModelAdmin):
+    """What's waiting to reach OMG (dismissed.flush) - sent every 5 minutes; stuck ones show OMG's reason."""
+    list_display = ["kind", "part", "other", "value", "attempts", "stuck", "last_error", "created_at"]
+    list_filter = ["kind", "stuck"]
+    search_fields = ["part__name", "other__name", "value", "last_error"]
+    actions = ["send_again"]
+
+    @admin.action(description="Send again")
+    def send_again(self, request, queryset):
+        from .dismissed import flush
+        queryset.update(stuck=False, attempts=0)
+        sent, waiting = flush()
+        self.message_user(request, f"Sent {sent}; {max(waiting, 0)} still waiting.")

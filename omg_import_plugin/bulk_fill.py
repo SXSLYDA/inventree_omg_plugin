@@ -32,7 +32,12 @@ lists have values - each value matched to its list's spelling.
 import re
 
 from .gauge_autofill import awg_for_mm2, mm2_for_awg, normalise_awg
-from .mouser_parameters import DEUTSCH_HOUSING_PN, key_from_part_number, omg_values
+from .mouser_parameters import (
+    DEUTSCH_HOUSING_PN,
+    as_fits,
+    key_from_part_number,
+    omg_values,
+)
 from .part_setup import _set_parameter, _template
 from .selection_lists import lists_for_roles, role_list
 from .selection_match import join_items, split_items, suggest
@@ -357,7 +362,7 @@ def _proposals(part, config, lists, current):
         if cavity_map:
             values['connector.cavity_map'] = cavity_map
             values['connector.contact_count'] = str(count)
-    for role, value in key_from_part_number(part.name).items():      # Key / Variant from the part number
+    for role, value in key_from_part_number(part.name).items():      # Key / a lock's feature from the part number
         values.setdefault(role, value)
     if ctype == 'Contact' and not values.get('part.contact_series'):
         values['part.contact_series'] = deutsch_contact_series(part.name)
@@ -388,6 +393,10 @@ def _proposals(part, config, lists, current):
     profile = _profile(config, ctype)
     allowed = set(profile.get('required', [])) | set(profile.get('optional', [])) | set(profile.get('own_pins', []))
     allowed.add('part.component_type')
+    if 'accessory.fits' in allowed and values.get('connector.series'):     # an accessory: its series, side, ways ...
+        if lists.get('connector.series'):                                  # as its Fits row - the list's spelling
+            values['connector.series'] = suggest(values['connector.series'], lists['connector.series']) or ''
+        values = as_fits(values, allowed)
     out = {}
     for role, value in values.items():
         value = str(value or '').strip()
@@ -407,6 +416,7 @@ def _proposals(part, config, lists, current):
 def _current_values(parts):
     """{part pk: {template name (lower): value}} in one query."""
     from common.models import Parameter
+
     from .inventree_native_lookup import _part_content_type
     out = {}
     for model_id, name, data in Parameter.objects.filter(model_type=_part_content_type(),

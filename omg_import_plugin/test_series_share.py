@@ -1,5 +1,5 @@
 """
-Share series (series_share.plan) - seals / blanks / accessories of one family offered the series others of it also
+Share series (series_share.plan) - seals / blanks of one family offered the series others of it also
 fit. Pure, no database: python -m unittest omg_import_plugin.test_series_share from the repo root.
 """
 import unittest
@@ -42,11 +42,9 @@ class SeriesShareTests(unittest.TestCase):
         by_pk = {o['part']['pk']: [a['series'] for a in o['add']] for o in out}
         self.assertEqual(by_pk, {1: ['MQS'], 2: ['MQS'], 3: ['MCP 2.8']})
 
-    def test_boots_by_connector_series(self):
-        parts = [part(1, 'Boot 2', ['DT'], 'Boot', 'connector.series'),
-                 part(2, 'Boot 3', ['DT', 'DTP'], 'Boot', 'connector.series')]
-        self.assertEqual(plan(parts, {})[0]['add'][0]['series'], 'DTP')
-
+    def test_blanks_share_too(self):
+        parts = [part(1, 'Blank 1', ['BDK 2.8'], 'Blank'), part(2, 'Blank 2', ['BDK 2.8', 'MCP 2.8'], 'Blank')]
+        self.assertEqual(plan(parts, KEYS)[0]['add'][0]['series'], 'MCP 2.8')
 
 if __name__ == '__main__':
     unittest.main()

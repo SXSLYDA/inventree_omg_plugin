@@ -67,6 +67,11 @@ from .list_guard import connect as _connect_list_guard  # noqa: E402
 
 _connect_list_guard()
 
+# Links removed in InvenTree: sent to OMG as Not a match (auto_link.py) - hooked once at load
+from .auto_link import connect as _connect_auto_link  # noqa: E402
+
+_connect_auto_link()
+
 
 class OmgHarnessImportPlugin(AppMixin, UrlsMixin, SettingsMixin, UserInterfaceMixin, EventMixin,
                              ValidationMixin, ScheduleMixin, InvenTreePlugin):
@@ -136,6 +141,13 @@ class OmgHarnessImportPlugin(AppMixin, UrlsMixin, SettingsMixin, UserInterfaceMi
             "choices": [("refuse", "Refuse"), ("warn", "Warn"), ("off", "Off")],
             "default": "refuse",
         },
+        "OMG_TEMPLATE_NAME": {
+            "name": "Housing template name",
+            "description": "How the InvenTree template a housing's versions sit under is named - {base} is the part "
+                           "number its pattern reads (DT04-2P), e.g. '{base} family'. Templates are never stocked, "
+                           "bought or used in a BOM: every real part is a variant.",
+            "default": "{base} family",
+        },
         "AMBIGUOUS_SEARCH_LIMIT": {
             "name": "Ambiguous candidate limit",
             "description": "When a part number matches several InvenTree parts (by name/IPN containing it), "
@@ -151,8 +163,11 @@ class OmgHarnessImportPlugin(AppMixin, UrlsMixin, SettingsMixin, UserInterfaceMi
     }
 
     def retry_omg_sync(self, *args, **kwargs):
-        """Report the parts flagged "Changed in InvenTree - OMG not updated" to OMG again."""
+        """Report the parts flagged "Changed in InvenTree - OMG not updated" to OMG again, and what's waiting for OMG
+        (Not a match, auto-links)."""
+        from .dismissed import flush
         from .omg_refresh import retry_pending
+        flush()                         # Not a match / auto-links waiting for OMG
         return retry_pending()
 
     # --- Mouser Integration plugin hooks (inventree-mouser's hooks.py) ---
@@ -215,11 +230,13 @@ class OmgHarnessImportPlugin(AppMixin, UrlsMixin, SettingsMixin, UserInterfaceMi
     def validate_parameter(self, parameter, data):
         from .change_check import check_parameter
         from .gauge_autofill import validate_gauge_value
+        from .fits_check import validate_fits
         from .required_accessories import validate_required
         from .selection_lists import validate_list_items
         validate_gauge_value(self, parameter, data)
         result = validate_list_items(self, parameter, data)
         validate_required(self, parameter, data)
+        validate_fits(self, parameter, data)
         check_parameter(parameter, data)         # last: only a value that's otherwise fine is put to OMG
         return result
 
@@ -229,8 +246,10 @@ class OmgHarnessImportPlugin(AppMixin, UrlsMixin, SettingsMixin, UserInterfaceMi
         # Returns None on purpose - True would stop InvenTree asking any other validation plugin.
         from .build_check import check_build
         from .change_check import check_instance
+        from .family_guard import check_instance as check_family
         check_instance(instance)
         check_build(instance)
+        check_family(instance)
 
     def validate_model_deletion(self, instance):
         from .change_check import check_delete

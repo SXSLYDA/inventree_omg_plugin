@@ -10,9 +10,10 @@ not updated" (models.OmgSyncPending): retried every few minutes by the plugin's 
 (retry_pending), by the Retry buttons (api.py sync views), and cleared once OMG has it. OMG's own nightly
 copy catches anything that slips through.
 
-Runs from InvenTree's event handling (a background worker), so nobody waits on it. Deletions aren't reported
-- InvenTree's delete events only carry the deleted row's id, not the part it belonged to; OMG's nightly copy
-picks those up.
+Runs from InvenTree's event handling (a background worker), so nobody waits on it. Deletions aren't events here -
+InvenTree's delete events only carry the deleted row's id, not the part it belonged to. A removed related part is
+sent by auto_link.unlinked (a Django signal, while it still knows both parts); anything else deleted is picked up by
+OMG's nightly copy. Once OMG has a changed part, auto-linking (auto_link.run) relates what OMG's rules say.
 """
 import logging
 
@@ -157,6 +158,10 @@ def retry_pending(pks=None):
 
 def process_refresh_event(event, **kwargs):
     try:
-        notify(changed_parts(event, kwargs.get("id")))
+        pks = changed_parts(event, kwargs.get("id"))
+        error = notify(pks)
+        if not error and pks and event not in related_events():      # OMG has it now: link what its rules say
+            from .auto_link import run
+            run(pks)
     except Exception:       # an event handler must never fail InvenTree's worker
         logger.exception("OMG part refresh for event %s failed", event)

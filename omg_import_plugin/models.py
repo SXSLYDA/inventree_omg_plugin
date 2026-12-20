@@ -232,10 +232,8 @@ class OmgSyncPending(models.Model):
 
 class OmgDismissed(models.Model):
     """
-    A suggestion a person said doesn't fit, so the OMG Parts dashboard item stops offering it:
-      relate  part (a connector) and other (a contact / seal / blank) - Relate by series won't offer other again
-      series  part (a seal / blank / boot ...) and value (a series) - Share series won't offer to add it again
-    Brought back from the same tab ("Show ignored").
+    Up to 0.6.42: Not a match kept here for good. OMG keeps it now (whatever inventory the company uses) - rows still
+    here are moved to OmgOutbox and sent (dismissed.flush). Nothing new is saved here.
     """
     RELATE, SERIES = "relate", "series"
     kind = models.CharField(max_length=10, choices=[(RELATE, "Relate by series"), (SERIES, "Share series")])
@@ -247,10 +245,47 @@ class OmgDismissed(models.Model):
 
     class Meta:
         app_label = "omg_import_plugin"
-        verbose_name = "Ignored suggestion"
-        verbose_name_plural = "Ignored suggestions"
+        verbose_name = "Ignored suggestion (before 0.6.43)"
+        verbose_name_plural = "Ignored suggestions (before 0.6.43)"
         constraints = [models.UniqueConstraint(fields=["kind", "part", "other", "value"],
                                                name="omg_dismissed_once")]
 
     def __str__(self):
         return f"{self.get_kind_display()}: {self.part} - {self.other or self.value}"
+
+
+class OmgOutbox(models.Model):
+    """
+    What's waiting to reach OMG, which keeps it whatever inventory the company uses (its PartDismissal / PartLinkLog).
+    Saved here first, so nothing is lost while OMG can't be reached, then sent and removed (dismissed.flush -
+    straight away, on every Relate / Share series look and by the 5-minute retry task):
+      relate   part and other - Not a match (said on the dashboard item, or a link removed in InvenTree)
+      series   part and value (a series) - Share series won't offer to add it again
+      linked   part and other - a link auto-linking made here (value: why, batch: the run)
+      related  part and other - a link a person's Relate press made here (value: why, batch: the press)
+    A row OMG turns down (not OMG being down) is tried again; after STUCK_AFTER refusals it's set aside (stuck, with
+    OMG's reason) so it can't hold the rest up - "Send again" in admin tries it once more.
+    Until sent, a waiting Not a match already counts (dismissed.ignored); linking the pair again cancels it.
+    """
+    RELATE, SERIES, LINKED, RELATED = "relate", "series", "linked", "related"
+    STUCK_AFTER = 10
+    kind = models.CharField(max_length=10, choices=[(RELATE, "Not a match"), (SERIES, "Series not shared"),
+                                                    (LINKED, "Auto-linked"), (RELATED, "Related by a person")])
+    part = models.ForeignKey("part.Part", on_delete=models.CASCADE, related_name="+")
+    other = models.ForeignKey("part.Part", null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    value = models.CharField(max_length=200, blank=True, default="")
+    batch = models.CharField(max_length=40, blank=True, default="")
+    created_by = models.ForeignKey("auth.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    attempts = models.PositiveIntegerField(default=0)
+    last_error = models.TextField(blank=True, default="")
+    stuck = models.BooleanField(default=False)
+
+    class Meta:
+        app_label = "omg_import_plugin"
+        verbose_name = "Waiting for OMG"
+        verbose_name_plural = "Waiting for OMG"
+        ordering = ["created_at"]
+
+    def __str__(self):
+        return f"{self.get_kind_display()}: {self.part_id} - {self.other_id or self.value}"

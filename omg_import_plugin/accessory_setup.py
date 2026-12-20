@@ -24,7 +24,7 @@ from .part_setup import (_can_edit, _get_part, _plugin, _role_template, _set_par
                          omg_call, omg_part_config)
 
 # roles the panel needs templates for (exit angle / direction are optional)
-NEEDED_ROLES = ('part.component_type', 'connector.series', 'connector.side', 'accessory.ways',
+NEEDED_ROLES = ('part.component_type', 'connector.series', 'connector.side', 'accessory.fits',
                 'connector.contact_count', 'connector.required_accessories', 'connector.preferred_accessories')
 
 
@@ -74,11 +74,16 @@ def save_connector_accessories(part, config, kinds, link_related=True):
     if error:
         return None, [f"Saved, but couldn't re-read from OMG: {error}"]
     if link_related:
+        from .dismissed import OmgUnreachable, ignored
         linked = {r.part_2_id if r.part_1_id == part.pk else r.part_1_id
                   for r in PartRelated.objects.filter(Q(part_1=part) | Q(part_2=part))}
+        try:
+            skip = ignored("relate")        # a link someone removed or said is Not a match stays off
+        except OmgUnreachable as exc:       # can't check - link nothing rather than bring one back
+            return state, [f"Saved. Not linked to its accessories: {exc}"]
         for k in state.get("kinds", []):
             for p in k.get("options", []):
-                if p["pk"] not in linked and p["pk"] != part.pk:
+                if p["pk"] not in linked and p["pk"] != part.pk and (part.pk, p["pk"]) not in skip:
                     try:
                         PartRelated.objects.create(part_1=part, part_2_id=p["pk"], note=k["kind"])
                         linked.add(p["pk"])

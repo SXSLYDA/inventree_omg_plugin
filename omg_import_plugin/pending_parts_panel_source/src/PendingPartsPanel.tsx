@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Accordion, ActionIcon, Alert, Anchor, Badge, Button, Checkbox, Group, Loader, SegmentedControl, Stack, Table, Tabs, Text, Tooltip } from '@mantine/core';
+import { Accordion, ActionIcon, Alert, Anchor, Badge, Button, Checkbox, Group, Loader, SegmentedControl, Stack, Switch, Table, Tabs, Text, Tooltip } from '@mantine/core';
 import { IconInfoCircle, IconRefresh } from '@tabler/icons-react';
 
 import { checkPluginVersion, type InvenTreePluginContext } from '@inventreedb/ui';
@@ -534,8 +534,144 @@ interface RelateItem {
     wrong: { pk: number; name: string }[];
 }
 interface Dismissed { id: number; part: { pk: number; name: string }; other: { pk: number; name: string } | null; value: string; }
-interface RelatePreview { items: RelateItem[]; connectors_checked: number; skipped: string[]; ignored: Dismissed[]; }
+interface RecentLink { id: number; part: { pk: number; name: string }; other: { pk: number; name: string }; why: string; at: string; linked: boolean }
+interface RelatePreview {
+    items: RelateItem[]; connectors_checked: number; skipped: string[]; ignored: Dismissed[];
+    recent?: RecentLink[]; auto?: boolean;
+}
+
+// What auto-linking made lately - each can be removed (and is Not a match from then on)
+function RecentLinks({ context, rows, onChange }: { context: InvenTreePluginContext; rows: RecentLink[]; onChange: () => void }) {
+    const [busy, setBusy] = useState<number | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    if (!rows.length) return null;
+    const remove = async (r: RecentLink) => {
+        setBusy(r.id);
+        setError(null);
+        try {
+            await context.api.post(DISMISSED_URL, { unlink: [{ part: r.part.pk, other: r.other.pk }] }, { timeout: WRITE_TIMEOUT_MS });
+            onChange();
+        } catch (err) {
+            setError(apiError(err, "Couldn't remove the link."));
+        } finally {
+            setBusy(null);
+        }
+    };
+    return (
+        <Accordion variant="contained" chevronPosition="left">
+            <Accordion.Item value="recent">
+                <Accordion.Control py={2}><Text size="xs" c="dimmed">Recently linked by auto-linking ({rows.filter((r) => r.linked).length})</Text></Accordion.Control>
+                <Accordion.Panel>
+                    {error && <Alert color="red" p="xs">{error}</Alert>}
+                    <Table verticalSpacing={2}>
+                        <Table.Tbody>
+                            {rows.map((r) => (
+                                <Table.Tr key={r.id}>
+                                    <Table.Td><Text size="xs">{r.part.name}</Text></Table.Td>
+                                    <Table.Td><Text size="xs">{r.other.name}{r.why && <Text span size="xs" c="dimmed"> ({r.why})</Text>}</Text></Table.Td>
+                                    <Table.Td w={110}><Text size="xs" c="dimmed">{new Date(r.at).toLocaleDateString()}</Text></Table.Td>
+                                    <Table.Td w={120}>{r.linked
+                                        ? <Tooltip label="Remove the link - it won't be made again (Not a match)">
+                                            <Button size="compact-xs" variant="subtle" color="red" loading={busy === r.id} onClick={() => remove(r)}>Not a match</Button>
+                                        </Tooltip>
+                                        : <Text size="xs" c="dimmed">removed</Text>}</Table.Td>
+                                </Table.Tr>
+                            ))}
+                        </Table.Tbody>
+                    </Table>
+                </Accordion.Panel>
+            </Accordion.Item>
+        </Accordion>
+    );
+}
 const DISMISSED_URL = '/plugin/omg-harness-import/dismissed/';
+const LINKS_STATUS_URL = '/plugin/omg-harness-import/links-status/';
+const BATCHES_URL = '/plugin/omg-harness-import/link-batches/';
+
+interface LinksStatus {
+    ready: boolean; error: string | null;
+    omg: { full_copy_at: string | null; problems: string[]; not_a_match: number } | null;
+    outbox: { waiting: number; stuck: number; oldest: string | null };
+}
+interface LinkBatch { batch: string; at: string; auto: boolean; by: string; links: number; linked: number; undone: string | null; parts: string[] }
+
+// Whether OMG and the plugin are in step: OMG new enough, its copy of the parts, and what's waiting here to reach it
+function LinksStatusLine({ context, refreshKey }: { context: InvenTreePluginContext; refreshKey: number }) {
+    const [st, setSt] = useState<LinksStatus | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    useEffect(() => {
+        context.api.get(LINKS_STATUS_URL, { timeout: READ_TIMEOUT_MS })
+            .then((r) => { setSt(r.data); setError(null); })
+            .catch((err) => setError(apiError(err, "Couldn't ask OMG how it's doing.")));
+    }, [context.api, refreshKey]);
+    if (error) return <Alert color="red" p="xs"><Text size="xs">{error}</Text></Alert>;
+    if (!st) return null;
+    const warn = [
+        ...(st.error ? [st.error] : []),
+        ...(st.omg?.problems || []),
+        ...(st.outbox.waiting ? [`${st.outbox.waiting} change(s) waiting to reach OMG${st.outbox.oldest ? ` since ${new Date(st.outbox.oldest).toLocaleString()}` : ''} - sent every 5 minutes.`] : []),
+        ...(st.outbox.stuck ? [`${st.outbox.stuck} change(s) OMG keeps turning down - see Django admin > Waiting for OMG.`] : []),
+    ];
+    if (warn.length) {
+        return <Alert color="orange" p="xs">{warn.map((w) => <Text key={w} size="xs">{w}</Text>)}</Alert>;
+    }
+    return (
+        <Text size="xs" c="dimmed">
+            OMG is in step{st.omg?.full_copy_at ? ` - its copy of the parts from ${new Date(st.omg.full_copy_at).toLocaleString()}` : ''} · nothing waiting to reach it.
+        </Text>
+    );
+}
+
+// The latest Relate presses and auto-link runs - each can be undone (its links taken off, offered again)
+function LinkBatches({ context, refreshKey, onChange }: { context: InvenTreePluginContext; refreshKey: number; onChange: () => void }) {
+    const [rows, setRows] = useState<LinkBatch[]>([]);
+    const [busy, setBusy] = useState<string | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    useEffect(() => {
+        context.api.get(BATCHES_URL, { timeout: READ_TIMEOUT_MS })
+            .then((r) => setRows(r.data.batches || []))
+            .catch(() => setRows([]));
+    }, [context.api, refreshKey]);
+    if (!rows.length) return null;
+    const undo = async (b: LinkBatch) => {
+        setBusy(b.batch);
+        setError(null);
+        try {
+            await context.api.post(BATCHES_URL, { undo: b.batch }, { timeout: WRITE_TIMEOUT_MS });
+            onChange();
+        } catch (err) {
+            setError(apiError(err, "Couldn't undo it."));
+        } finally {
+            setBusy(null);
+        }
+    };
+    return (
+        <Accordion variant="contained" chevronPosition="left">
+            <Accordion.Item value="batches">
+                <Accordion.Control py={2}><Text size="xs" c="dimmed">Relate presses and auto-link runs ({rows.length})</Text></Accordion.Control>
+                <Accordion.Panel>
+                    {error && <Alert color="red" p="xs">{error}</Alert>}
+                    <Table verticalSpacing={2}>
+                        <Table.Tbody>
+                            {rows.map((b) => (
+                                <Table.Tr key={b.batch}>
+                                    <Table.Td w={150}><Text size="xs" c="dimmed">{new Date(b.at).toLocaleString()}</Text></Table.Td>
+                                    <Table.Td><Text size="xs">{b.auto ? 'Auto-linked' : `Relate${b.by ? ` (${b.by})` : ''}`} - {b.links} link{b.links === 1 ? '' : 's'}{b.linked !== b.links ? ` (${b.linked} still there)` : ''}</Text>
+                                        <Text size="xs" c="dimmed">{b.parts.join(', ')}{b.parts.length >= 5 ? '...' : ''}</Text></Table.Td>
+                                    <Table.Td w={90}>{b.undone
+                                        ? <Text size="xs" c="dimmed">undone</Text>
+                                        : b.linked > 0 && <Tooltip label="Take this batch's links off again - they're offered again, not made Not a match">
+                                            <Button size="compact-xs" variant="subtle" loading={busy === b.batch} onClick={() => undo(b)}>Undo</Button>
+                                        </Tooltip>}</Table.Td>
+                                </Table.Tr>
+                            ))}
+                        </Table.Tbody>
+                    </Table>
+                </Accordion.Panel>
+            </Accordion.Item>
+        </Accordion>
+    );
+}
 
 // The suggestions someone said don't fit ("Not a match") - kept out of the list until brought back here
 function IgnoredList({ context, rows, onChange }: { context: InvenTreePluginContext; rows: Dismissed[]; onChange: () => void }) {
@@ -595,10 +731,13 @@ function RelateBySeries({ context, refreshKey = 0 }: { context: InvenTreePluginC
     const [applying, setApplying] = useState(false);
     const [result, setResult] = useState<{ related: number; connectors: number } | null>(null);
     const [ignoring, setIgnoring] = useState(false);
+    const [switching, setSwitching] = useState(false);
+    const [looked, setLooked] = useState(0);        // each look: the status line and batches are read again
 
     const load = useCallback(async () => {
         setLoading(true);
         setError(null);
+        setLooked((n) => n + 1);
         try {
             const response = await context.api.get(RELATE_URL, { timeout: READ_TIMEOUT_MS });
             if (response.data.error) throw new Error(response.data.error);
@@ -639,6 +778,21 @@ function RelateBySeries({ context, refreshKey = 0 }: { context: InvenTreePluginC
         }
     };
 
+    const setAuto = async (on: boolean) => {
+        setSwitching(true);
+        setError(null);
+        try {
+            const response = await context.api.post(RELATE_URL, { auto: on }, { timeout: WRITE_TIMEOUT_MS });
+            setPreview((old) => (old ? { ...old, auto: !!response.data.auto } : old));
+        } catch (err) {
+            setError(apiError(err, "Couldn't change auto-linking."));
+        } finally {
+            setSwitching(false);
+        }
+    };
+    // every suggestion that's sure (not a contact whose pin / socket can't be told) - the first full run
+    const sureKeys = items.flatMap((i) => i.add.filter((p) => !p.unsure).map((p) => pairKey(i.part.pk, p.pk)));
+
     const runIgnore = async () => {
         setIgnoring(true);
         setResult(null);
@@ -658,9 +812,10 @@ function RelateBySeries({ context, refreshKey = 0 }: { context: InvenTreePluginC
         return (
             <Stack gap="xs">
                 <Group gap={6} wrap="nowrap">
-                    <Text size="sm">Relate each connector to the contacts and blanks of the series in its Cavity Map.</Text>
-                    <Help text={'A connector mapped "1-12: DT-16" is offered every part whose Contact Series is DT-16 that it isn\'t related to yet. Pins and sockets don\'t swap: a connector takes what its Cavity Map ranges say (pins / sockets - a Sure Seal can take both), else P housings (DT04, HDP24...P) and Receptacles get pins, S housings (DT06, ...S) and Plugs get sockets; a contact is what its own Pin or Socket says, else its number (0460 / 1060 pin, 0462 / 1062 socket). Nothing is ticked to start with - tick what really fits; a contact whose pin / socket can\'t be told is marked "pin or socket?". Junctions, splice and resistor plugs (DT...-P007, -P021, -PP01, -EP10 ...) are left out. Nothing is un-related - you see everything before it\'s saved.'} />
+                    <Text size="sm">Relate each connector to what goes with it: the contacts, seals and blanks of its Cavity Map's series, and the accessories, plug-in parts and mating half OMG's rules fit to it.</Text>
+                    <Help text={'Cavity parts: a connector mapped "1-12: DT-16" is offered every part whose Contact Series is DT-16 that it isn\'t related to yet. Pins and sockets don\'t swap: a connector takes what its Cavity Map ranges say (pins / sockets - a Sure Seal can take both), else P housings (DT04, HDP24...P) and Receptacles get pins, S housings (DT06, ...S) and Plugs get sockets; a contact is what its own Pin or Socket says, else its number (0460 / 1060 pin, 0462 / 1062 socket); one that can\'t be told is marked "pin or socket?". Junctions, splice and resistor plugs are left out of cavity parts. Accessories: every boot, lock, cap ... whose Fits rows fit the connector (its Rear decides boots - a moulded boot never on a heat-shrink rear), every keyed lock of its size, the splice plugs that plug in, and its mating half by part number. Nothing is ticked to start with; nothing is un-related - you see everything before it\'s saved. Once it\'s all related, turn on auto-linking and it stays that way by itself.'} />
                 </Group>
+                <LinksStatusLine context={context} refreshKey={looked} />
                 {error && <Alert color="red">{error}</Alert>}
                 <Group><Button size="xs" onClick={load} loading={loading}>Find parts to relate</Button></Group>
             </Stack>
@@ -669,16 +824,29 @@ function RelateBySeries({ context, refreshKey = 0 }: { context: InvenTreePluginC
 
     return (
         <Stack gap="xs">
+            <LinksStatusLine context={context} refreshKey={looked} />
             <Group justify="space-between">
                 <Text size="xs" c="dimmed">
-                    {items.length} of {preview.connectors_checked} mapped connectors are missing parts of their series - tick the ones that really fit (nothing is ticked to start), or tick the ones that don't and say "Not a match".
+                    {items.length} of {preview.connectors_checked} connectors are missing parts that go with them - tick the ones that really fit (nothing is ticked to start), or tick the ones that don't and say "Not a match".
                 </Text>
-                <Tooltip label="Look again"><ActionIcon variant="subtle" onClick={load} loading={loading}><IconRefresh size={16} /></ActionIcon></Tooltip>
+                <Group gap={4} wrap="nowrap">
+                    {sureKeys.length > 0 && (
+                        <Tooltip label="Tick every suggestion that's sure - not contacts marked pin or socket?">
+                            <Button size="compact-xs" variant="subtle" onClick={() => setPicked(new Set(sureKeys))}>Tick all sure ({sureKeys.length})</Button>
+                        </Tooltip>
+                    )}
+                    <Tooltip label="Look again"><ActionIcon variant="subtle" onClick={load} loading={loading}><IconRefresh size={16} /></ActionIcon></Tooltip>
+                </Group>
+            </Group>
+            <Group gap={6} wrap="nowrap">
+                <Switch size="xs" checked={!!preview.auto} disabled={switching} onChange={(e) => setAuto(e.currentTarget.checked)}
+                    label={preview.auto ? 'Auto-linking is on - changed parts are related by themselves' : 'Auto-linking is off'} />
+                <Help text={'When a part or one of its parameters changes, the plugin relates it to what OMG\'s rules say goes with it - only adding links, never removing them, and never one marked Not a match (a link removed in InvenTree is Not a match from then on). Contacts whose pin / socket can\'t be told are left here for you. What it makes is listed under Recently linked. Staff only.'} />
             </Group>
             {error && <Alert color="red">{error}</Alert>}
             {result && (
                 <Alert color="green" p="xs" withCloseButton onClose={() => setResult(null)}>
-                    <Text size="xs" fw={600}>{result.related} parts related to {result.connectors} connectors - OMG has been told.</Text>
+                    <Text size="xs" fw={600}>{result.related} parts related to {result.connectors} connectors - OMG has been told (Undo it under Relate presses).</Text>
                 </Alert>
             )}
             {preview.skipped.length > 0 && (
@@ -699,7 +867,7 @@ function RelateBySeries({ context, refreshKey = 0 }: { context: InvenTreePluginC
                                     </Table.Td>
                                     <Table.Td w="30%">
                                         <PartLink context={context} pk={i.part.pk} name={i.part.name} />
-                                        <Text size="xs" c="dimmed">{i.series.join(', ')}{i.takes && ` - takes ${i.takes}s`}</Text>
+                                        <Text size="xs" c="dimmed">{i.series.join(', ') || 'no Cavity Map'}{i.takes && ` - takes ${i.takes}s`}</Text>
                                         {i.wrong.length > 0 && (
                                             <Text size="xs" c="orange">Related the wrong way round: {i.wrong.map((w) => w.name).join(', ')} - remove in its Cavities tab</Text>
                                         )}
@@ -724,6 +892,8 @@ function RelateBySeries({ context, refreshKey = 0 }: { context: InvenTreePluginC
                     </Table.Tbody>
                 </Table>
             </div>
+            <RecentLinks context={context} rows={preview.recent || []} onChange={load} />
+            <LinkBatches context={context} refreshKey={looked} onChange={load} />
             <IgnoredList context={context} rows={preview.ignored || []} onChange={load} />
             <Group style={STICKY_BAR}>
                 <Button size="xs" onClick={runApply} loading={applying} disabled={!picked.size || ignoring}>
@@ -739,6 +909,262 @@ function RelateBySeries({ context, refreshKey = 0 }: { context: InvenTreePluginC
     );
 }
 
+const ROLE_LABELS: Record<string, string> = {
+    'accessory.fits': 'Fits', 'connector.rear': 'Rear', 'connector.features': 'Features', 'connector.series': 'Connector Series',
+    'connector.side': 'Side', 'connector.contact_count': 'Contact Count', 'connector.key': 'Key',
+    'connector.cavity_map': 'Cavity Map', 'connector.required_accessories': 'Required Accessories',
+};
+const roleLabel = (r: string) => ROLE_LABELS[r] || r;
+
+// ===== The one-off move to Fits rows and Rear / Features (fit_upgrade.py - OMG's plan) =====
+const UPGRADE_URL = '/plugin/omg-harness-import/fit-upgrade/';
+interface UpgradePart { pk: number; name: string; type: string; set: Record<string, string>; clear: string[]; notes: string[] }
+
+function FitsUpgrade({ context, onDone }: { context: InvenTreePluginContext; onDone?: () => void }) {
+    const [parts, setParts] = useState<UpgradePart[] | null>(null);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [picked, setPicked] = useState<Set<number>>(new Set());
+    const [busy, setBusy] = useState(false);
+    const [result, setResult] = useState<{ parts: number; set: number; cleared: number; errors: string[] } | null>(null);
+
+    const load = useCallback(async () => {
+        setLoading(true);
+        setError(null);
+        try {
+            const response = await context.api.get(UPGRADE_URL, { timeout: READ_TIMEOUT_MS });
+            if (response.data.error) throw new Error(response.data.error);
+            setParts(response.data.parts || []);
+            setPicked(new Set());
+        } catch (err) {
+            setError(apiError(err, "Couldn't read OMG's upgrade plan."));
+        } finally {
+            setLoading(false);
+        }
+    }, [context.api]);
+
+    const run = async () => {
+        setBusy(true);
+        setResult(null);
+        setError(null);
+        try {
+            const response = await context.api.post(UPGRADE_URL, { pks: [...picked] }, { timeout: WRITE_TIMEOUT_MS });
+            setResult(response.data);
+            await load();
+            onDone?.();
+        } catch (err) {
+            setError(apiError(err, 'The upgrade failed.'));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const help = 'OMG now matches accessories by their Fits rows (one rule per row - series / size / side / rear / needs) and housings by their Rear (Standard, End cap, Heat-shrink ...) and Features. This writes, part by part: each accessory\'s old Connector Series / Side / Ways / Key / Variant as its Fits rows (then takes the old ones off), and each housing\'s Rear and Features from its part number (TE\'s codes: -E008 a heat-shrink rear). Untick anything that\'s wrong and fix it on its OMG Setup panel - a heat-shrink (EV1 style) boot needs Heat-shrink in its Fits row\'s Rear. Nothing changes until you press Upgrade.';
+    if (!parts) {
+        return (
+            <Stack gap="xs">
+                <Group gap={6} wrap="nowrap">
+                    <Text size="sm">Move accessories to Fits rows and give housings their Rear and Features - once, after OMG's update.</Text>
+                    <Help text={help} />
+                </Group>
+                {error && <Alert color="red">{error}</Alert>}
+                <Group><Button size="xs" onClick={load} loading={loading}>Show the upgrade</Button></Group>
+            </Stack>
+        );
+    }
+    const all = parts.filter((p) => Object.keys(p.set).length || p.clear.length).map((p) => p.pk);
+    return (
+        <Stack gap="xs">
+            <Group justify="space-between" wrap="nowrap">
+                <Group gap={6} wrap="nowrap">
+                    <Text size="xs" c="dimmed">{parts.length ? `${parts.length} parts to upgrade - tick what's right.` : 'Nothing left to upgrade.'}</Text>
+                    <Help text={help} />
+                </Group>
+                <Group gap={4} wrap="nowrap">
+                    {all.length > 0 && <Button size="compact-xs" variant="subtle" onClick={() => setPicked(new Set(all))}>Tick all ({all.length})</Button>}
+                    <Tooltip label="Look again"><ActionIcon variant="subtle" onClick={load} loading={loading}><IconRefresh size={16} /></ActionIcon></Tooltip>
+                </Group>
+            </Group>
+            {error && <Alert color="red">{error}</Alert>}
+            {result && (
+                <Alert color={result.errors.length ? 'orange' : 'green'} p="xs" withCloseButton onClose={() => setResult(null)}>
+                    <Text size="xs" fw={600}>{result.parts} parts upgraded ({result.set} values set, {result.cleared} old ones taken off) - OMG has been told.</Text>
+                    {result.errors.map((e) => <Text key={e} size="xs" c="red">{e}</Text>)}
+                </Alert>
+            )}
+            {parts.length > 0 && (
+                <Table withTableBorder verticalSpacing={2}>
+                    <Table.Tbody>
+                        {parts.map((p) => {
+                            const doable = Object.keys(p.set).length > 0 || p.clear.length > 0;
+                            return (
+                                <Table.Tr key={p.pk}>
+                                    <Table.Td w={30}>
+                                        <Checkbox size="xs" checked={picked.has(p.pk)} disabled={!doable}
+                                            onChange={() => setPicked((old) => { const n = new Set(old); if (n.has(p.pk)) n.delete(p.pk); else n.add(p.pk); return n; })} />
+                                    </Table.Td>
+                                    <Table.Td w="30%"><PartLink context={context} pk={p.pk} name={p.name} /><Text size="xs" c="dimmed">{p.type}</Text></Table.Td>
+                                    <Table.Td>
+                                        {Object.entries(p.set).map(([r, v]) => <Text key={r} size="xs">{roleLabel(r)}: <b>{v}</b></Text>)}
+                                        {p.clear.length > 0 && <Text size="xs" c="dimmed">Takes off: {p.clear.join(', ')}</Text>}
+                                        {p.notes.map((n) => <Text key={n} size="xs" c="orange">{n}</Text>)}
+                                    </Table.Td>
+                                </Table.Tr>
+                            );
+                        })}
+                    </Table.Tbody>
+                </Table>
+            )}
+            {parts.length > 0 && (
+                <Group style={STICKY_BAR}>
+                    <Button size="xs" onClick={run} loading={busy} disabled={!picked.size}>Upgrade {picked.size} {picked.size === 1 ? 'part' : 'parts'}</Button>
+                </Group>
+            )}
+        </Stack>
+    );
+}
+
+// ===== Housing families: InvenTree templates and variants (housing_families.py) =====
+const FAMILIES_URL = '/plugin/omg-harness-import/housing-families/';
+interface Family {
+    base: string; name: string; template: { pk: number; name: string } | null;
+    members: { pk: number; name: string; under: '' | 'here' | 'other' }[];
+    shared: Record<string, string>; copy: { pk: number; name: string; role: string; value: string }[];
+}
+
+function HousingFamilies({ context }: { context: InvenTreePluginContext }) {
+    const [families, setFamilies] = useState<Family[] | null>(null);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [picked, setPicked] = useState<Set<string>>(new Set());
+    const [busy, setBusy] = useState(false);
+    const [result, setResult] = useState<{ templates: number; moved: number; copied: number; errors: string[] } | null>(null);
+
+    const load = useCallback(async () => {
+        setLoading(true);
+        setError(null);
+        try {
+            const response = await context.api.get(FAMILIES_URL, { timeout: READ_TIMEOUT_MS });
+            if (response.data.error) throw new Error(response.data.error);
+            setFamilies(response.data.families || []);
+            setPicked(new Set());
+        } catch (err) {
+            setError(apiError(err, "Couldn't find the housing families."));
+        } finally {
+            setLoading(false);
+        }
+    }, [context.api]);
+
+    const flip = (keys: string[], on: boolean) => setPicked((old) => {
+        const n = new Set(old);
+        keys.forEach((k) => (on ? n.add(k) : n.delete(k)));
+        return n;
+    });
+    const run = async () => {
+        setBusy(true);
+        setResult(null);
+        setError(null);
+        try {
+            const body = (families || []).map((f) => ({
+                base: f.base,
+                move: f.members.filter((m) => picked.has(`m|${f.base}|${m.pk}`)).map((m) => m.pk),
+                copy: f.copy.filter((c) => picked.has(`c|${f.base}|${c.pk}|${c.role}`)).map((c) => [c.pk, c.role]),
+            })).filter((f) => f.move.length || f.copy.length);
+            const response = await context.api.post(FAMILIES_URL, { families: body }, { timeout: WRITE_TIMEOUT_MS });
+            setResult(response.data);
+            await load();
+        } catch (err) {
+            setError(apiError(err, 'Making the families failed.'));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const help = 'Every housing of one base (DT04-2P, DT04-2P-E004, DT04-2P-E008 ...) sits under one InvenTree template named by the plugin setting "Housing template name" (DT04-2P family). The template is never stocked, bought, sold or used in a BOM - those are refused - so what\'s picked is always the exact part and its rear takes the right boot. The template holds what every version shares (series, side, ways, key, Cavity Map, Required Accessories); each version keeps its own Rear, Features, supplier parts and stock. A value set on a template that a version doesn\'t have is offered to copy down. Nothing moves until ticked.';
+    if (!families) {
+        return (
+            <Stack gap="xs">
+                <Group gap={6} wrap="nowrap">
+                    <Text size="sm">Put each housing under its family's template - the plain part and every version of it.</Text>
+                    <Help text={help} />
+                </Group>
+                {error && <Alert color="red">{error}</Alert>}
+                <Group><Button size="xs" onClick={load} loading={loading}>Find housing families</Button></Group>
+            </Stack>
+        );
+    }
+    const allKeys = families.flatMap((f) => [...f.members.filter((m) => m.under === '').map((m) => `m|${f.base}|${m.pk}`),
+        ...f.copy.map((c) => `c|${f.base}|${c.pk}|${c.role}`)]);
+    return (
+        <Stack gap="xs">
+            <Group justify="space-between" wrap="nowrap">
+                <Group gap={6} wrap="nowrap">
+                    <Text size="xs" c="dimmed">{families.length ? `${families.length} families with something to do - tick what's right.` : 'Every housing is in its family.'}</Text>
+                    <Help text={help} />
+                </Group>
+                <Group gap={4} wrap="nowrap">
+                    {allKeys.length > 0 && <Button size="compact-xs" variant="subtle" onClick={() => setPicked(new Set(allKeys))}>Tick all ({allKeys.length})</Button>}
+                    <Tooltip label="Look again"><ActionIcon variant="subtle" onClick={load} loading={loading}><IconRefresh size={16} /></ActionIcon></Tooltip>
+                </Group>
+            </Group>
+            {error && <Alert color="red">{error}</Alert>}
+            {result && (
+                <Alert color={result.errors.length ? 'orange' : 'green'} p="xs" withCloseButton onClose={() => setResult(null)}>
+                    <Text size="xs" fw={600}>{result.templates} templates made, {result.moved} parts put under them, {result.copied} values copied - OMG has been told.</Text>
+                    {result.errors.map((e) => <Text key={e} size="xs" c="red">{e}</Text>)}
+                </Alert>
+            )}
+            {families.length > 0 && (
+                <Table withTableBorder verticalSpacing={2}>
+                    <Table.Tbody>
+                        {families.map((f) => {
+                            const keys = [...f.members.filter((m) => m.under === '').map((m) => `m|${f.base}|${m.pk}`),
+                                ...f.copy.map((c) => `c|${f.base}|${c.pk}|${c.role}`)];
+                            const all = keys.length > 0 && keys.every((k) => picked.has(k));
+                            return (
+                                <Table.Tr key={f.base}>
+                                    <Table.Td w={30}>
+                                        <Checkbox size="xs" checked={all} disabled={!keys.length} indeterminate={!all && keys.some((k) => picked.has(k))}
+                                            onChange={() => flip(keys, !all)} />
+                                    </Table.Td>
+                                    <Table.Td w="28%">
+                                        {f.template ? <PartLink context={context} pk={f.template.pk} name={f.template.name} />
+                                            : <Text size="sm" fw={500}>{f.name} <Badge size="xs" variant="light">new</Badge></Text>}
+                                        <Text size="xs" c="dimmed">{Object.entries(f.shared).filter(([r]) => r !== 'part.component_type')
+                                            .map(([r, v]) => `${roleLabel(r)} ${v}`).join(' · ') || 'nothing every version shares'}</Text>
+                                    </Table.Td>
+                                    <Table.Td>
+                                        <Group gap="md">
+                                            {f.members.map((m) => {
+                                                const k = `m|${f.base}|${m.pk}`;
+                                                return m.under === '' ? (
+                                                    <Checkbox key={k} size="xs" checked={picked.has(k)} onChange={() => flip([k], !picked.has(k))} label={m.name} />
+                                                ) : (
+                                                    <Text key={k} size="xs" c="dimmed">{m.name}{m.under === 'other' ? ' (under another template)' : ' ✓'}</Text>
+                                                );
+                                            })}
+                                        </Group>
+                                        {f.copy.map((c) => {
+                                            const k = `c|${f.base}|${c.pk}|${c.role}`;
+                                            return <Checkbox key={k} mt={4} size="xs" checked={picked.has(k)} onChange={() => flip([k], !picked.has(k))}
+                                                label={<>Copy {roleLabel(c.role)} <b>{c.value}</b> to {c.name}</>} />;
+                                        })}
+                                    </Table.Td>
+                                </Table.Tr>
+                            );
+                        })}
+                    </Table.Tbody>
+                </Table>
+            )}
+            {families.length > 0 && (
+                <Group style={STICKY_BAR}>
+                    <Button size="xs" onClick={run} loading={busy} disabled={!picked.size}>Apply {picked.size}</Button>
+                </Group>
+            )}
+        </Stack>
+    );
+}
+
 const SHARE_URL = '/plugin/omg-harness-import/series-share/';
 interface ShareItem {
     part: { pk: number; name: string; description: string };
@@ -749,8 +1175,8 @@ interface ShareItem {
 interface SharePreview { items: ShareItem[]; ignored: Dismissed[]; checked: number; error?: string | null; }
 const shareKey = (part: number, series: string) => `${part}|${series}`;
 
-// Seals, blanks and accessories of one family (same type, made for the same series) - when one also fits another
-// series, offer it to the rest ("Seal B fits BDK 2.8 and MCP 2.8 - add MCP 2.8 to Seal A as well?")
+// Seals and blanks of one family (same type, made for the same series) - when one also fits another series, offer it
+// to the rest ("Seal B fits BDK 2.8 and MCP 2.8 - add MCP 2.8 to Seal A as well?")
 function ShareSeries({ context, refreshKey = 0, onShared }: { context: InvenTreePluginContext; refreshKey?: number; onShared?: () => void }) {
     const [preview, setPreview] = useState<SharePreview | null>(null);
     const [loading, setLoading] = useState(false);
@@ -807,13 +1233,13 @@ function ShareSeries({ context, refreshKey = 0, onShared }: { context: InvenTree
         }
     };
 
-    const help = 'A seal, blank or accessory can list several series - the one it\'s made for first, then others it also fits ("BDK 2.8, MCP 2.8"). Parts of one family - the same Component Type, made for the same series - usually fit the same others in every size, so when Seal B lists MCP 2.8 and Seal A doesn\'t, this offers adding MCP 2.8 to Seal A. Seals and blanks share their Contact Series, accessories (boots ...) their Connector Series. Nothing is ticked to start; "Not a match" stops one being offered again. Nothing is taken off a part.';
+    const help = 'A seal or blank can list several Contact Series - the one it\'s made for first, then others it also fits ("BDK 2.8, MCP 2.8"). Parts of one family - the same Component Type, made for the same series - usually fit the same others in every size, so when Seal B lists MCP 2.8 and Seal A doesn\'t, this offers adding MCP 2.8 to Seal A. Accessories say what they fit in their Fits rows (OMG Setup). Nothing is ticked to start; "Not a match" stops one being offered again. Nothing is taken off a part.';
 
     if (!preview) {
         return (
             <Stack gap="xs">
                 <Group gap={6} wrap="nowrap">
-                    <Text size="sm">Offer each seal, blank and accessory the other series its family also fits.</Text>
+                    <Text size="sm">Offer each seal and blank the other series its family also fits.</Text>
                     <Help text={help} />
                 </Group>
                 {error && <Alert color="red">{error}</Alert>}
@@ -828,7 +1254,7 @@ function ShareSeries({ context, refreshKey = 0, onShared }: { context: InvenTree
                 <Group gap={6} wrap="nowrap">
                     <Text size="xs" c="dimmed">
                         {items.length ? `${items.length} of ${preview.checked} parts could take series others of their family fit - tick what's true.`
-                            : `Every family of the ${preview.checked} seals, blanks and accessories lists the same series.`}
+                            : `Every family of the ${preview.checked} seals and blanks lists the same series.`}
                     </Text>
                     <Help text={help} />
                 </Group>
@@ -955,9 +1381,10 @@ function NotInOmg({ context, onCount }: { context: InvenTreePluginContext; onCou
     );
 }
 
-// Auto-fill, Share series and Relate by series as one tab: fill first - relating goes by the Contact Series, Cavity
-// Map and Pin or Socket the fill sets - then share the series a family fits, then relate (each looks again by itself
-// after a fill is saved)
+// Auto-fill, Share series, Relate and Housing families as one tab: fill first - relating goes by the Contact Series,
+// Cavity Map, Pin or Socket, Fits rows and Rear the fill sets - then share the series a family fits, then relate (each
+// looks again by itself after a fill is saved), then put housings under their family's template. Fits upgrade: the
+// one-off move to Fits rows and Rear / Features after OMG's update.
 function FillAndRelate({ context }: { context: InvenTreePluginContext }) {
     const [filled, setFilled] = useState(0);
     const [shared, setShared] = useState(0);
@@ -966,8 +1393,11 @@ function FillAndRelate({ context }: { context: InvenTreePluginContext }) {
     return (
         <Stack gap="xs">
             <SegmentedControl size="xs" value={step} onChange={setStep}
-                data={[{ value: 'fill', label: '1. Fill in parameters' }, { value: 'share', label: '2. Share series' },
-                    { value: 'relate', label: '3. Relate by series' }]} />
+                data={[{ value: 'upgrade', label: 'Fits upgrade' }, { value: 'fill', label: '1. Fill in parameters' },
+                    { value: 'share', label: '2. Share series' }, { value: 'relate', label: '3. Relate' },
+                    { value: 'families', label: '4. Housing families' }]} />
+            <div hidden={step !== 'upgrade'}><FitsUpgrade context={context} onDone={() => setShared((n) => n + 1)} /></div>
+            <div hidden={step !== 'families'}><HousingFamilies context={context} /></div>
             <div hidden={step !== 'fill'}><AutoFill context={context} onFilled={() => setFilled((n) => n + 1)} /></div>
             <div hidden={step !== 'share'}><ShareSeries context={context} refreshKey={filled} onShared={() => setShared((n) => n + 1)} /></div>
             <div hidden={step !== 'relate'}><RelateBySeries context={context} refreshKey={filled + shared} /></div>

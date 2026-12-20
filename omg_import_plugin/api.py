@@ -375,11 +375,14 @@ class BulkFillView(APIView):
 
 class RelateSeriesView(APIView):
     """
-    The OMG Parts widget's "Relate by series" tab (relate_series.py).
-    GET  /plugin/omg-harness-import/relate-series/ - every connector with a Cavity Map and the contacts / blanks
-         of its series it isn't related to yet. Writes nothing.
+    The OMG Parts widget's "Relate" step (relate_series.py - OMG works the links out and keeps Not a match, the
+    auto-link log and whether auto-linking is on).
+    GET  /plugin/omg-harness-import/relate-series/ - every connector and what it isn't related to yet: the contacts
+         / seals / blanks of its Cavity Map's series, and the accessories / plug-in parts / mating half OMG's rules
+         fit to it - with what auto-linking made lately (recent) and whether it's on (auto). Writes nothing.
     POST /plugin/omg-harness-import/relate-series/ {"items": [{part, add: [pk]}]} - relate the ticked ones
          (never un-relates). Needs permission to change parts.
+    POST /plugin/omg-harness-import/relate-series/ {"auto": true | false} - auto-linking on / off (staff only).
     """
     permission_classes = [IsAuthenticated]
 
@@ -387,15 +390,25 @@ class RelateSeriesView(APIView):
         from plugin.registry import registry
         from .part_setup import omg_part_config
         from .relate_series import preview
+        from .auto_link import recent
         config, error = omg_part_config(registry.get_plugin("omg-harness-import"))
         if error:
             return Response({"error": error, "items": []})
-        return Response(preview(config))
+        found = preview(config)
+        return Response({**found, "recent": recent(), "auto": bool(found.get("auto_link"))})
 
     def post(self, request):
         from plugin.registry import registry
         from .part_setup import omg_part_config
         from .relate_series import apply
+        if "auto" in request.data:
+            if not request.user.is_staff:
+                return Response({"detail": "Only staff turn auto-linking on or off."}, status=status.HTTP_403_FORBIDDEN)
+            from .auto_link import set_auto
+            try:
+                return Response({"auto": set_auto(request.data.get("auto"))})
+            except ValueError as exc:
+                return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
         if not (request.user.is_superuser or request.user.has_perm("part.change_part")):
             return Response({"detail": "You don't have permission to change parts."}, status=status.HTTP_403_FORBIDDEN)
         items = request.data.get("items") or []
@@ -404,7 +417,46 @@ class RelateSeriesView(APIView):
         config, error = omg_part_config(registry.get_plugin("omg-harness-import"))
         if error:
             return Response({"detail": error}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(apply(config, items))
+        return Response(apply(config, items, user=request.user))
+
+
+class LinksStatusView(APIView):
+    """
+    GET  /plugin/omg-harness-import/links-status/ - the Relate step's status line: OMG's own status (version, how
+         current its copy of the parts is, its problems), what's waiting here to reach OMG (waiting, stuck, oldest),
+         and whether this OMG is new enough (ready, needs).
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from .dismissed import flush, waiting_summary
+        from .relate_series import omg_status
+        flush()
+        st, error = omg_status(force=True)
+        return Response({"omg": st, "error": error, "ready": error is None, "outbox": waiting_summary()})
+
+
+class LinkBatchesView(APIView):
+    """
+    GET  /plugin/omg-harness-import/link-batches/ - OMG's latest Relate presses and auto-link runs.
+    POST /plugin/omg-harness-import/link-batches/ {"undo": batch} - take that batch's links off again (OMG does it;
+         they're offered again, not made Not a match). Needs permission to change parts.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from .part_setup import omg_call
+        data, error = omg_call("get", "/api/parts/links/batches/")
+        return Response({"batches": (data or {}).get("batches") or [], "error": error})
+
+    def post(self, request):
+        from .part_setup import omg_call
+        if not (request.user.is_superuser or request.user.has_perm("part.change_part")):
+            return Response({"detail": "You don't have permission to change parts."}, status=status.HTTP_403_FORBIDDEN)
+        data, error = omg_call("post", "/api/parts/links/batches/", {"undo": request.data.get("undo")}, timeout=120)
+        if error:
+            return Response({"detail": error}, status=status.HTTP_502_BAD_GATEWAY)
+        return Response(data)
 
 
 class SeriesShareView(APIView):
@@ -445,30 +497,113 @@ class SeriesShareView(APIView):
 
 class DismissedView(APIView):
     """
-    Suggestions a person said don't fit (dismissed.py, models.OmgDismissed).
+    Suggestions a person said don't fit (dismissed.py - kept in OMG).
     POST /plugin/omg-harness-import/dismissed/ {"kind": "relate", "rows": [{part, other}]}
                                              or {"kind": "series", "rows": [{part, value}]}   - "Not a match"
                                              or {"restore": [id]}                             - offer it again
+                                             or {"unlink": [{part, other}]}                   - a linked pair
+                                                removed (Recently linked): Not a match from then on
     Needs permission to change parts.
     """
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        from .dismissed import ignore, restore
-        from .models import OmgDismissed
+        from .dismissed import RELATE, SERIES, ignore, restore
         if not (request.user.is_superuser or request.user.has_perm("part.change_part")):
             return Response({"detail": "You don't have permission to change parts."}, status=status.HTTP_403_FORBIDDEN)
+        if "unlink" in request.data:
+            from .auto_link import unlink
+            rows = request.data.get("unlink")
+            if not isinstance(rows, list):
+                return Response({"detail": "unlink must be a list."}, status=status.HTTP_400_BAD_REQUEST)
+            gone = 0
+            for row in rows:
+                try:
+                    gone += unlink(int(row["part"]), int(row["other"]))
+                except (KeyError, TypeError, ValueError):
+                    continue
+            return Response({"unlinked": gone})
         if "restore" in request.data:
             ids = request.data.get("restore")
             if not isinstance(ids, list):
                 return Response({"detail": "restore must be a list."}, status=status.HTTP_400_BAD_REQUEST)
-            return Response({"restored": restore(ids)})
+            try:
+                return Response({"restored": restore(ids)})
+            except ValueError as exc:
+                return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
         kind = request.data.get("kind")
         rows = request.data.get("rows")
-        if kind not in (OmgDismissed.RELATE, OmgDismissed.SERIES) or not isinstance(rows, list) or not rows:
+        if kind not in (RELATE, SERIES) or not isinstance(rows, list) or not rows:
             return Response({"detail": "Say what to ignore."}, status=status.HTTP_400_BAD_REQUEST)
-        return Response({"ignored": ignore(kind, rows, request.user)})
+        try:
+            return Response({"ignored": ignore(kind, rows, request.user)})
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
 
+
+
+class FitUpgradeView(APIView):
+    """
+    The OMG Parts widget's "Fits upgrade" step (fit_upgrade.py) - the one-off move to Fits rows and Rear / Features.
+    GET  /plugin/omg-harness-import/fit-upgrade/ - OMG's plan, part by part. Writes nothing.
+    POST /plugin/omg-harness-import/fit-upgrade/ {"pks": [part pk]} - write the ticked parts' plan. Needs permission
+         to change parts.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from .fit_upgrade import preview
+        return Response(preview())
+
+    def post(self, request):
+        from plugin.registry import registry
+
+        from .fit_upgrade import apply
+        from .part_setup import omg_part_config
+        if not (request.user.is_superuser or request.user.has_perm("part.change_part")):
+            return Response({"detail": "You don't have permission to change parts."}, status=status.HTTP_403_FORBIDDEN)
+        pks = request.data.get("pks")
+        if not isinstance(pks, list) or not pks:
+            return Response({"detail": "Tick at least one part."}, status=status.HTTP_400_BAD_REQUEST)
+        config, error = omg_part_config(registry.get_plugin("omg-harness-import"))
+        if error:
+            return Response({"detail": error}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(apply(config, pks))
+
+
+class HousingFamiliesView(APIView):
+    """
+    The OMG Parts widget's "Housing families" step (housing_families.py) - InvenTree templates and variants.
+    GET  /plugin/omg-harness-import/housing-families/ - the families with something to do. Writes nothing.
+    POST /plugin/omg-harness-import/housing-families/ {"families": [{base, move: [pk], copy: [[pk, role]]}]} - make
+         the ticked ones. Needs permission to change parts.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def _config(self):
+        from plugin.registry import registry
+
+        from .part_setup import omg_part_config
+        return omg_part_config(registry.get_plugin("omg-harness-import"))
+
+    def get(self, request):
+        from .housing_families import preview
+        config, error = self._config()
+        if error:
+            return Response({"error": error, "families": []})
+        return Response(preview(config))
+
+    def post(self, request):
+        from .housing_families import apply
+        if not (request.user.is_superuser or request.user.has_perm("part.change_part")):
+            return Response({"detail": "You don't have permission to change parts."}, status=status.HTTP_403_FORBIDDEN)
+        families = request.data.get("families")
+        if not isinstance(families, list) or not families:
+            return Response({"detail": "Tick at least one family."}, status=status.HTTP_400_BAD_REQUEST)
+        config, error = self._config()
+        if error:
+            return Response({"detail": error}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(apply(config, families))
 
 class DataCheckView(APIView):
     """
@@ -788,7 +923,11 @@ urlpatterns = [
     path("pending-parts/", PendingPartsView.as_view(), name="omg-pending-parts"),
     path("data-check/", DataCheckView.as_view(), name="omg-data-check"),
     path("relate-series/", RelateSeriesView.as_view(), name="omg-relate-series"),
+    path("links-status/", LinksStatusView.as_view(), name="omg-links-status"),
+    path("link-batches/", LinkBatchesView.as_view(), name="omg-link-batches"),
     path("series-share/", SeriesShareView.as_view(), name="omg-series-share"),
+    path("fit-upgrade/", FitUpgradeView.as_view(), name="omg-fit-upgrade"),
+    path("housing-families/", HousingFamiliesView.as_view(), name="omg-housing-families"),
     path("dismissed/", DismissedView.as_view(), name="omg-dismissed"),
     path("bulk-fill/", BulkFillView.as_view(), name="omg-bulk-fill"),
     path("harness-search/", HarnessSearchProxyView.as_view(), name="omg-harness-search"),
